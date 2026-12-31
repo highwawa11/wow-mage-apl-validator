@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__</title>
+<style>
+:root{--bg:#0e1014;--panel:#161a21;--line:#232833;--txt:#e7e9ee;--dim:#8b93a1;--ok:#3fb950;--bad:#f0544c;--warn:#c99a2e;--acc:#4f9cf5}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.55 "Segoe UI","Microsoft YaHei",system-ui,sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:22px 18px 60px}
+h1{font-size:19px;margin:0 0 4px;font-weight:600}
+.dim{color:var(--dim)}
+.cards{display:flex;gap:10px;margin:14px 0 18px;flex-wrap:wrap}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 16px;min-width:120px}
+.card .k{color:var(--dim);font-size:12px}
+.card .v{font-size:24px;font-weight:600;margin-top:2px}
+.card.main .v{color:var(--acc)}
+.card.okc .v{color:var(--ok)}
+.card.warn .v{color:var(--warn)}
+#cats{margin-bottom:16px}
+.cb{display:flex;align-items:center;gap:8px;margin:3px 0}
+.cb .lb{width:250px;color:var(--dim);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cb .bb{height:8px;background:linear-gradient(90deg,#f0544c,#b0332d);border-radius:4px;min-width:2px}
+.cb .nv{color:var(--dim);font-size:12px}
+.pulls{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.pulls button{background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:7px;padding:4px 10px;cursor:pointer;font-size:12px}
+.pulls button:hover{border-color:#2f3846}
+.pulls button.on{border-color:var(--acc);color:var(--acc);background:#16202e}
+.toolbar{display:flex;gap:16px;align-items:center;margin:4px 0 10px;color:var(--dim);font-size:12px}
+.toolbar label{cursor:pointer;user-select:none}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+thead{position:sticky;top:0;background:#12151b;z-index:2}
+th{text-align:left;font-weight:500;color:var(--dim);font-size:12px;padding:7px 8px;border-bottom:1px solid var(--line)}
+td{padding:5px 8px;border-bottom:1px solid #1b1f27;white-space:nowrap}
+tr.bad td{background:#2a1416} tr.bad td:first-child{border-left:3px solid var(--bad)}
+tr.border td{background:#221d12;color:#b7a074}
+tr.ign td{color:#5c6470}
+tr.na td{color:#6b7280}
+td.cast{font-weight:500}
+td.st{color:var(--dim);font-size:12px}
+.chip{display:inline-block;padding:0 6px;border-radius:5px;font-size:11px;border:1px solid #333b48;color:#9aa4b2;margin-right:4px}
+.chip.hot{border-color:#7a3a35;color:#e5948d}
+.legend{margin-top:10px;font-size:12px;color:var(--dim)}
+.cblock{margin:6px 0 16px}
+.cblock .hd{color:var(--dim);font-size:12px;margin-bottom:4px}
+#cds td,#cds th{padding:4px 8px;font-size:12px}
+</style></head><body><div class="wrap">
+<h1>APL 验证 · <span id="who"></span></h1>
+<div class="dim" id="meta"></div>
+<div class="cards" id="cards"></div>
+<div id="cats"></div>
+<div id="cds" class="cblock"></div>
+<div id="pc" class="cblock"></div>
+<div class="pulls" id="pulls"></div>
+<div class="toolbar">
+<label><input type="checkbox" id="only"> 只看偏差及其前后 3 个 GCD</label>
+<span id="hint"></span>
+</div>
+<table><thead><tr><th style="width:64px">秒</th><th style="width:110px">施法</th>
+<th>状态</th><th style="width:130px">APL 期望</th><th style="width:120px">判定</th></tr></thead>
+<tbody id="tb"></tbody></table>
+<div class="legend">✗ 红底=与 APL 不一致｜黄底=边界（施法前 40±40 ms 内状态会给出不同期望，不计入）｜灰字“忽略”=该偏差类别已忽略（v10 起在界面偏差分类行右键切换）｜淡灰=不参与判定（魔爆术、冷却技能、无节能的飞弹行）｜绿色“✓”=一致｜“⤳ 链延续”=飞弹 chain=1 的第二段（沿用链首结论，不重复判定）</div>
+</div>
+
+

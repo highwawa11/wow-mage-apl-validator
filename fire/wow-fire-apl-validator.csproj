@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace></RootNamespace>
+    <AssemblyName>火法循环验证器_S3</AssemblyName>
+    <Product>火法循环验证器 S3</Product>
+    <AssemblyTitle>火法循环验证器 S3</AssemblyTitle>
+    <Description>魔兽世界火法 APL 循环验证器：逐条核对 WCL 战斗日志与 SimulationCraft APL 的一致性</Description>
+    <Version>1.0.0</Version>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Copyright>Copyright © 2026</Copyright>
+    <Platforms>AnyCPU</Platforms>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Deterministic>true</Deterministic>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <!-- 报告模板按纯文件名编进 exe（代码用 GetManifestResourceStream("html_head.txt") 读取），
+       内置 APL 的逻辑名固定为 FireApl.simc，与 Program.cs 中的读取名一致 -->
+  <ItemGroup>
+    <None Remove="html_head.txt" />
+    <None Remove="html_tail.txt" />
+    <None Remove="12.2火v1.simc" />
+    <EmbeddedResource Include="html_head.txt" LogicalName="html_head.txt" />
+    <EmbeddedResource Include="html_tail.txt" LogicalName="html_tail.txt" />
+    <EmbeddedResource Include="12.2火v1.simc" LogicalName="FireApl.simc" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="wcl_config.ini.example" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

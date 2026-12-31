@@ -1,0 +1,150 @@
+mage="凜冽寒风"
+source=default
+spec=fire
+level=90
+race=dwarf
+role=spell
+position=ranged_back
+talents=C8DACuQjhmRunXnGhedWyOmfMNzwYxMmlhZGZmZGAAAmZZGzMLzyMz0sssMDAwmZmxyYmZGbAAAAAsYmZmZAAwYGzYmZmZWGwMzMDZMGDMMGA
+omnium_talents=136820:1/136817:1/136823:1/136822:1/141198:1/141201:1/141294:1
+
+potion=lights_potential_2
+flask=flask_of_thalassian_resistance_2
+food=silvermoon_parade
+augmentation=void_touched_augment_rune
+temporary_enchant=main_hand:thalassian_phoenix_oil_2
+
+
+actions.precombat=arcane_intellect
+actions.precombat+=/variable,name=cast_remains_time,value=0.2
+actions.precombat+=/variable,name=flamestriking,op=reset,default=1
+actions.precombat+=/variable,name=combustion_delay,value=(18*talent.firestarter)-(10*(expected_combat_length<60)+10*(expected_combat_length<30))-10*(((expected_combat_length%%60)>=25)&((expected_combat_length%%60)<=40))
+actions.precombat+=/variable,name=steroid_trinket_equipped,op=set,value=equipped.freightrunners_flask|equipped.emberwing_feather|equipped.vaelgors_final_stare|equipped.galactic_gladiators_badge_of_ferocity|equipped.nevermelting_ice_crystal|equipped.ever_collapsing_void_fissure|equipped.signet_of_the_priory|equipped.sealed_chaos_urn|equipped.stormbound_emblem_of_dazar|equipped.hex_lords_dooming_idol|equipped.vile_vial_of_volatile_venom|equipped.venomous_gladiators_badge_of_ferocity
+actions.precombat+=/variable,name=nonsteroid_trinket_equipped,op=set,value=equipped.wraps_of_cosmic_madness|equipped.astalors_anguish_agitator|equipped.font_of_venomous_rage|equipped.vexhuls_everflowing_gland|equipped.spiritrending_poison|equipped.ophidian_bone_whistle
+actions.precombat+=/snapshot_stats
+actions.precombat+=/mirror_image
+actions.precombat+=/use_item,name=stormbound_emblem_of_dazar,if=!equipped.vile_vial_of_volatile_venom|active_enemies<3
+actions.precombat+=/flamestrike,if=active_enemies>=4
+actions.precombat+=/pyroblast,if=active_enemies<4
+
+actions=call_action_list,name=cds
+actions+=/variable,name=flamestriking_active,op=set,value=variable.flamestriking&time>variable.combustion_delay
+actions+=/variable,name=ff_combustion_flamestrike,op=set,if=!talent.spellfire_spheres,value=4+(999*!talent.fuel_the_fire+999*!variable.flamestriking_active)
+actions+=/variable,name=ff_filler_flamestrike,op=set,if=!talent.spellfire_spheres,value=4+(999*!talent.fuel_the_fire+999*!variable.flamestriking_active)
+actions+=/variable,name=sf_combustion_flamestrike,op=set,if=talent.spellfire_spheres,value=5+(999*!talent.fuel_the_fire+999*!variable.flamestriking_active)
+actions+=/variable,name=sf_filler_flamestrike,op=set,if=talent.spellfire_spheres,value=4+(999*!talent.fuel_the_fire+999*!variable.flamestriking_active)
+actions+=/run_action_list,name=ff_combustion,if=talent.frostfire_bolt&((time>=variable.combustion_delay)&(cooldown.combustion.remains<=variable.combustion_precast_time|buff.combustion.up|cooldown.combustion.ready))
+actions+=/run_action_list,name=sf_combustion,if=!talent.frostfire_bolt&((time>=variable.combustion_delay)&(cooldown.combustion.remains<=variable.combustion_precast_time+gcd.max*(talent.sunfury_execution&cooldown.meteor.remains<gcd.max)|buff.combustion.up|cooldown.combustion.ready))
+actions+=/run_action_list,name=ff_filler,if=talent.frostfire_bolt
+actions+=/run_action_list,name=sf_filler
+
+actions.cds=variable,name=combustion_precast_time,value=action.scorch.cast_time*scorch_execute.active+action.fireball.cast_time*!scorch_execute.active-variable.cast_remains_time
+actions.cds+=/potion,if=time>=(8*(talent.firestarter&talent.spellfire_spheres))|buff.combustion.remains>6|fight_remains<35
+actions.cds+=/use_item,name=vile_vial_of_volatile_venom,if=buff.combustion.remains>6|fight_remains<20
+actions.cds+=/use_item,name=stormbound_emblem_of_dazar,if=time>=variable.combustion_delay&cooldown.combustion.remains<2&buff.combustion.down&(buff.bloodlust.down|gcd.max>0.76&!equipped.hex_lords_dooming_idol&(!equipped.vile_vial_of_volatile_venom|trinket.1.is.vile_vial_of_volatile_venom&trinket.1.cooldown.remains>20|trinket.2.is.vile_vial_of_volatile_venom&trinket.2.cooldown.remains>20))|fight_remains<25
+actions.cds+=/use_item,name=sethraliss_defiled_relic,if=buff.combustion.remains>6|fight_remains<20
+actions.cds+=/use_item,name=hex_lords_dooming_idol,if=buff.combustion.remains>6|fight_remains<30
+actions.cds+=/use_item,name=vaelgors_final_stare,if=buff.combustion.remains>6|fight_remains<20
+actions.cds+=/use_item,name=flickering_azerite_corestone,if=buff.combustion.remains>6|fight_remains<20
+actions.cds+=/use_item,name=timebreaching_talon,if=buff.combustion.remains>6|fight_remains<20
+actions.cds+=/use_item,name=emberwing_feather,if=buff.combustion.remains>6|fight_remains<20
+actions.cds+=/use_item,name=venomous_gladiators_badge_of_ferocity,if=buff.combustion.remains>6|fight_remains<20
+actions.cds+=/use_item,name=galactic_gladiators_badge_of_ferocity,if=buff.combustion.remains>6|fight_remains<20
+actions.cds+=/use_item,name=ever_collapsing_void_fissure,if=buff.combustion.remains>6|fight_remains<20
+actions.cds+=/use_item,name=freightrunners_flask,if=buff.combustion.remains>6|fight_remains<20
+actions.cds+=/use_item,name=neesas_jumper_cables,if=buff.combustion.remains>6|fight_remains<20
+actions.cds+=/use_items,if=variable.nonsteroid_trinket_equipped&(time>variable.combustion_delay&cooldown.combustion.remains>20|time<=variable.combustion_delay&(variable.combustion_delay>=18|!variable.steroid_trinket_equipped))&buff.combustion.down&buff.hyperthermia.down
+actions.cds+=/ancestral_call,if=buff.combustion.remains>6|fight_remains<20
+actions.cds+=/berserking,if=buff.combustion.remains>6|fight_remains<20
+actions.cds+=/blood_fury,if=buff.combustion.remains>6|fight_remains<20
+actions.cds+=/fireblood,if=buff.combustion.remains>6|fight_remains<10
+actions.cds+=/invoke_external_buff,name=power_infusion,if=buff.power_infusion.down&(buff.combustion.remains>6|fight_remains<25)
+
+# 燃烧在霜火箭读条尾或流星落地前
+actions.ff_combustion=combustion,use_off_gcd=1,use_while_casting=1,if=buff.combustion.down&action.fireball.executing&(action.fireball.execute_remains<variable.cast_remains_time)|action.meteor.in_flight&(action.meteor.in_flight_remains<0.3)|prev_gcd.1.meteor
+# 目标≥4时燃烧前流星
+actions.ff_combustion+=/meteor,if=buff.combustion.down&cooldown.combustion.ready&time>=variable.combustion_delay&active_enemies>=4
+# 燃烧前预读霜火箭
+actions.ff_combustion+=/fireball,if=buff.combustion.down
+# 燃烧后尽快用流星
+actions.ff_combustion+=/meteor,if=buff.combustion.remains>2
+# 目标≥4时打烈焰风暴
+actions.ff_combustion+=/flamestrike,if=buff.hot_streak.react&active_enemies>=variable.ff_combustion_flamestrike
+# 目标<4时打炎爆
+actions.ff_combustion+=/pyroblast,if=buff.hot_streak.react
+# 没有其他技能时打霜火箭
+actions.ff_combustion+=/fireball
+actions.ff_combustion+=/call_action_list,name=fireblast
+
+# 尽量卡CD用流星
+actions.ff_filler=meteor,if=time>=(variable.combustion_delay-gcd.max)
+# 目标≥4时打烈焰风暴
+actions.ff_filler+=/flamestrike,if=(buff.hot_streak.react&(cooldown.combustion.remains>=2|time<variable.combustion_delay))&active_enemies>=variable.ff_filler_flamestrike
+# 目标<4时打炎爆
+actions.ff_filler+=/pyroblast,if=buff.hot_streak.react&(cooldown.combustion.remains>=2|time<variable.combustion_delay)
+# 没有其他技能时打霜火箭
+actions.ff_filler+=/fireball
+actions.ff_filler+=/call_action_list,name=fireblast
+
+# 火焰冲击充能≥2.9（第 3 层快蓄满）时立刻打掉一层，防止充能溢出
+actions.fireblast=fire_blast,use_off_gcd=1,use_while_casting=1,if=cooldown_react&cooldown.fire_blast.charges_fractional>=2.9
+# 燃烧/过热高温期间：没有炽热连击，有热力迸发时，用火焰冲击把热力迸发转成炽热连击
+actions.fireblast+=/fire_blast,use_off_gcd=1,use_while_casting=1,if=cooldown_react&!buff.hot_streak.react&(buff.combustion.up|buff.hyperthermia.up)&(hot_streak_spells_in_flight+buff.heating_up.react=1)&gcd.remains<gcd.max
+# 非斩杀期有热力迸发时，火球读条中补火焰冲击凑成炽热连击
+actions.fireblast+=/fire_blast,use_off_gcd=1,use_while_casting=1,if=cooldown_react&!buff.hot_streak.react&(action.fireball.executing&action.fireball.execute_remains>0.1|action.flamestrike.executing&action.flamestrike.execute_remains>0.1)&(!scorch_execute.active|!talent.scorch)&buff.heating_up.react&(hot_streak_spells_in_flight+buff.heating_up.react=1)&gcd.remains<gcd.max
+# 斩杀期没有热力迸发时，灼烧读条中补火焰冲击打出热力迸发
+actions.fireblast+=/fire_blast,use_off_gcd=1,use_while_casting=1,if=cooldown_react&buff.combustion.down&!buff.hot_streak.react&scorch_execute.active&(hot_streak_spells_in_flight+buff.heating_up.react=0)&action.scorch.executing&buff.heat_shimmer.down&gcd.remains<gcd.max
+# 起手燃烧：读火球术中补火焰冲击
+actions.fireblast+=/fire_blast,use_off_gcd=1,use_while_casting=1,if=cooldown_react&!buff.hot_streak.react&time<variable.combustion_delay&action.fireball.executing&action.fireball.execute_remains>0.1&(hot_streak_spells_in_flight+buff.heating_up.react=1)&gcd.remains<gcd.max&cooldown.combustion.ready
+# 战斗剩余不足 1 秒：把剩余火焰冲击全部打光
+actions.fireblast+=/fire_blast,use_off_gcd=1,use_while_casting=1,if=fight_remains<1
+
+# 燃烧在灼烧/火球术/烈焰风暴读条尾或流星落地前
+actions.sf_combustion=combustion,use_off_gcd=1,use_while_casting=1,if=action.scorch.executing&(action.scorch.execute_remains<variable.cast_remains_time)|action.fireball.executing&(action.fireball.execute_remains<variable.cast_remains_time)|action.pyroblast.executing&(action.pyroblast.execute_remains<variable.cast_remains_time)&!cooldown.meteor.ready|action.flamestrike.executing&(action.flamestrike.execute_remains<variable.cast_remains_time)|action.meteor.in_flight&action.meteor.in_flight_remains<0.3
+# 进燃烧前先消耗已有炽热连击，目标≥5打烈焰风暴打烈焰风暴
+actions.sf_combustion+=/flamestrike,if=buff.combustion.down&buff.hot_streak.react&active_enemies>=variable.sf_combustion_flamestrike
+# 同上，目标<5打炎爆术
+actions.sf_combustion+=/pyroblast,if=buff.combustion.down&buff.hot_streak.react
+# 斩杀时预读灼烧进燃烧
+actions.sf_combustion+=/scorch,if=buff.combustion.down&scorch_execute.active
+# 预读火球术进燃烧
+actions.sf_combustion+=/fireball,if=buff.combustion.down
+# 流星打在燃烧里；目标<5 直接打，≥5 时等第一个烈焰风暴打完
+actions.sf_combustion+=/meteor,if=buff.combustion.remains>2&(active_enemies<variable.sf_combustion_flamestrike|!buff.hot_streak.react)
+# 目标≥5打烈焰风暴
+actions.sf_combustion+=/flamestrike,if=(buff.hot_streak.react|prev_gcd.1.scorch&buff.heating_up.react&time-action.scorch.last_used<0.2)&active_enemies>=variable.sf_combustion_flamestrike
+# 目标<5打炎爆术
+actions.sf_combustion+=/pyroblast,if=buff.hot_streak.react|prev_gcd.1.scorch&buff.heating_up.react&time-action.scorch.last_used<0.2
+# 没有其他技能可打时读灼烧
+actions.sf_combustion+=/scorch,if=talent.scorch
+actions.sf_combustion+=/fireball
+actions.sf_combustion+=/call_action_list,name=fireblast
+
+# 点震爆区域流星冷却就打
+actions.sf_filler=meteor,if=talent.blast_zone&time>variable.combustion_delay
+# 目标≥4打烈焰风暴
+actions.sf_filler+=/flamestrike,if=(buff.hot_streak.react|prev_gcd.1.scorch&buff.heating_up.react&time-action.scorch.last_used<0.2|buff.hyperthermia.up)&active_enemies>=variable.sf_filler_flamestrike
+# 目标<4打炎爆术
+actions.sf_filler+=/pyroblast,if=buff.hot_streak.react|prev_gcd.1.scorch&buff.heating_up.react&time-action.scorch.last_used<0.2|buff.hyperthermia.up
+# 斩杀时或有热能闪光时打灼烧
+actions.sf_filler+=/scorch,if=talent.scorch&talent.scald&scorch_execute.active|buff.heat_shimmer.react
+# 没有其他技能可打时读火球术
+actions.sf_filler+=/fireball
+actions.sf_filler+=/call_action_list,name=fireblast
+
+head=,id=281865,enchant_id=7991,gem_id=240906,bonus_id=12902/13335/13918/40/13898/13933/13897,content_tuning=807
+neck=,id=284352,gem_id=240967,bonus_id=12902/13440/40/13668,content_tuning=483
+shoulder=,id=281863,enchant_id=7973,bonus_id=12902/13335/13920/40/13934,content_tuning=807
+back=,id=288780,bonus_id=13955/14052/13958/13960/13974,content_tuning=483
+chest=,id=281868,enchant_id=7987,bonus_id=12902/13335/13916/40/13933,content_tuning=807
+wrist=,id=178844,gem_id=240916,bonus_id=12902/13440/40/13898/13974/13897,content_tuning=483
+hands=,id=239653,bonus_id=12214/13667/12497/14087/14097/8960/12384/8792/14089,content_tuning=3615,crafted_stats=49/40,crafting_quality=5
+waist=,id=251102,gem_id=240900,bonus_id=12902/13440/40/13898/13974/13897,content_tuning=483
+legs=,id=281864,enchant_id=7935,bonus_id=12902/13335/13919/40/13933,content_tuning=807
+feet=,id=281867,bonus_id=12902/13335/40,content_tuning=483
+finger1=,id=285241,enchant_id=7967,gem_id=240890,bonus_id=13955/14052/13954/13962/13668,content_tuning=483
+finger2=,id=282497,enchant_id=7967,gem_id=240916,bonus_id=40/13668/13335/13955,content_tuning=483
+trinket1=,id=282514,bonus_id=40/13335/13955,content_tuning=883
+trinket2=,id=193791,bonus_id=12902/13440/40,content_tuning=883
+main_hand=,id=282530,enchant_id=8689,bonus_id=40/13335/13955,content_tuning=483
+

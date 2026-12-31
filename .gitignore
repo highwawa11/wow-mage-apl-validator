@@ -1,24 +1,28 @@
 # 构建产物
-bin/
-obj/
-out/
+**/bin/
+**/obj/
+**/out/
 .vs/
-*.user
-*.suo
-*.pdb
-*.exe
+**/*.user
+**/*.suo
+**/*.pdb
+**/*.exe
 
 # 本地凭据与缓存：绝不能提交
-wcl_config.ini
-wcl_config.local.ini
-wcl_cache/
-wcl_cache_*/
-s3_cache/
-s3_cache_*/
-s3_wcl_*.txt
-_wcl*.txt
-wcl_history.txt
+**/wcl_config.ini
+**/wcl_config.local.ini
+**/wcl_cache/
+**/s3_cache/
+**/s3_cache_*/
+**/_fire_raw/
+**/_reports/
+**/_wcl*.txt
+**/s3_wcl_*.txt
+**/wcl_history.txt
 
 # 打包与导出
-*.zip
-*.html
+**/*.zip
+**/*.html
+
+# 本机部署路径（个人配置）
+deploy.local.ps1

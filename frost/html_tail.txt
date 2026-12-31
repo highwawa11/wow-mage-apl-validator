@@ -1,0 +1,75 @@
+<script>
+var D = JSON.parse(document.getElementById('d').textContent);
+var CN = {"missiles":"奥术飞弹","barrage":"奥术弹幕","blast":"奥术冲击","prismatic":"棱彩飞弹",
+"explosion":"魔爆术","pulse":"奥术脉冲","orb":"奥术宝珠","border":"?"};
+var tb = document.getElementById('tb'), wraps = document.getElementById('pulls');
+var cur = D.pulls.length ? D.pulls[0].i : 1;
+document.getElementById('who').textContent = D.player;
+document.getElementById('meta').textContent = D.guid + ' · ' + D.pulls.length + ' 场 / ' + D.dur + 's · APL: ' + D.apl;
+document.getElementById('cards').innerHTML = [
+ ['一致率', D.rate.toFixed(2) + '%', 'main'],
+ ['施法次数', D.dec, ''],
+ ['一致', D.ok, 'okc'],
+ ['偏差', D.bad, ''],
+ ['边界', D.border, 'warn'],
+ ['已忽略', D.ign, 'warn']
+].map(function (x) {
+ return '<div class="card ' + x[2] + '"><div class="k">' + x[0] + '</div><div class="v">' + x[1] + '</div></div>';
+}).join('');
+var maxc = Math.max.apply(null, [1].concat(D.cats.map(function (c) { return c.n; })));
+document.getElementById('cats').innerHTML = D.cats.map(function (c) {
+ return '<div class="cb"><span class="lb">' + c.k + '</span><span class="bb" style="width:' +
+   (c.n / maxc * 100).toFixed(0) + '%"></span><span class="nv">' + c.n + '</span></div>';
+}).join('');
+D.pulls.forEach(function (p) {
+ var b = document.createElement('button');
+ b.textContent = '第' + p.i + '场 ' + p.rate.toFixed(0) + '%';
+ b.onclick = function () { cur = p.i; paint(); };
+ wraps.appendChild(b);
+});
+function st(r) {
+ var s = '';
+ if (r.s) s += '<span class="chip' + (r.s >= 12 ? ' hot' : '') + '">齐射' + r.s + '</span>';
+ if (r.c) s += '<span class="chip">节能' + r.c + '</span>';
+ if (r.so) s += '<span class="chip hot">魂</span>';
+ if (r.pb) s += '<span class="chip">棱彩' + (r.pba !== null ? r.pba + 's' : '') + '</span>';
+ if (r.sa !== null) s += '<span class="chip">涌动' + r.sa + 's</span>';
+
+ if (r.tr) s += '<span class="chip">触可读</span>';
+ s += '<span class="chip' + (r.ao ? ' hot' : '') + '">' + (r.ao ? 'AOE' : '单体') + '</span>';
+ return s || '<span class="dim">—</span>';
+}
+function paint() {
+ var btns = wraps.children, i;
+ for (i = 0; i < btns.length; i++) btns[i].className = (D.pulls[i].i === cur ? 'on' : '');
+ var rs = D.rows.filter(function (r) { return r.p === cur; });
+ if (document.getElementById('only').checked) {
+   var keep = {}, n = rs.length;
+   rs.forEach(function (r, k) {
+     if (r.g === 'bad') for (var j = Math.max(0, k - 3); j <= Math.min(n - 1, k + 3); j++) keep[j] = 1;
+   });
+   rs = rs.filter(function (r, k) { return keep[k]; });
+ }
+ document.getElementById('hint').textContent = '第 ' + cur + ' 场 · ' + rs.length + ' 行';
+ tb.innerHTML = rs.map(function (r) {
+   var cls = r.g === 'bad' ? 'bad' : (r.g === 'border' ? 'border' : (r.g === 'ign' ? 'ign' : (r.g === 'na' ? 'na' : '')));
+   var g = r.g === 'bad' ? '✗ ' + r.tag.split(' ')[0]
+         : (r.g === 'border' ? '边界' : (r.g === 'ign' ? '忽略' : (r.g === 'chain' ? '⤳ 链延续' : (r.g === 'ok' ? '✓' : '—'))));
+   return '<tr class="' + cls + '"><td>' + r.t.toFixed(1) + '</td><td class="cast">' + r.n +
+     '</td><td class="st">' + st(r) + '</td><td class="st">' + (CN[r.e] || r.e || '—') +
+     '</td><td>' + g + '</td></tr>';
+ }).join('') || '<tr><td colspan="5" class="dim">本场无可显示的行</td></tr>';
+}
+(function () {
+  var el = document.getElementById('cds');
+  if (el) el.innerHTML = '';
+})();
+(function () {
+  var el = document.getElementById('pc');
+  if (el) el.innerHTML = '';
+})();
+document.getElementById('only').onchange = paint;
+paint();
+</script></body></html>
+
+

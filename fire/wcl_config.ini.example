@@ -1,0 +1,10 @@
+# 火法循环验证器 · WCL 凭据模板
+# 1) 把本文件复制为 wcl_config.ini（同目录）
+# 2) 到 https://www.warcraftlogs.com/ 的个人设置 → API Clients 新建客户端，拿到下面两个值
+# 3) 填入后保存，回到程序点一次「读取报告」即生效
+#
+# 注意：client_secret 等同密码，别提交到 Git、别随 exe 一起发给别人。
+# 只分析本地日志时，完全不需要这个文件。
+
+client_id =
+client_secret =
