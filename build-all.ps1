@@ -22,15 +22,16 @@ foreach ($s in $suites) {
     $ok += $s
 }
 
-# 可选：仅在显式 -Deploy 时部署到本机运行目录
+# 可选：仅在显式 -Deploy 时部署到本机运行目录（默认不碰运行目录）
 $deployConf = Join-Path $root 'deploy.local.ps1'
 if ($Deploy -and (Test-Path -LiteralPath $deployConf)) {
     . $deployConf
-    if ($Deploy) {
+    $deployMap = $DeployMap    # deploy.local.ps1 里的 $DeployMap 是「子项目名 → 运行目录」映射表
+    if ($deployMap) {
         Write-Host ''
         Write-Host '━━━ 复制到运行目录 ━━━' -ForegroundColor Cyan
         foreach ($s in $ok) {
-            $target = $Deploy[$s]
+            $target = $deployMap[$s]
             if (-not $target) { continue }
             if (-not (Test-Path -LiteralPath $target)) { Write-Warning ('运行目录不存在，跳过：' + $target); continue }
             $src = Join-Path $root (Join-Path $s (Join-Path ('bin\' + $Configuration) '*.exe'))
