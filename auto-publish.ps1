@@ -58,7 +58,21 @@ try {
     # ---------- 是否有改动 ----------
     $status = @(& $git status --porcelain)
     if ($LASTEXITCODE -ne 0) { throw 'git status 失败，仓库可能有问题' }
-    & $git fetch origin --quiet 2>$null
+
+    # 先与远端对齐：远端可能有人在网页上改过文件，不对齐会导致 push 被拒
+    & $git fetch origin main --quiet 2>$null | Out-Null
+    $behind = (& $git rev-list --count 'HEAD..origin/main').Trim()
+    if ($behind -ne '0') {
+        Log ('本地落后远端 ' + $behind + ' 个提交，先 rebase 对齐…')
+        & $git pull --rebase --autostash origin main 2>&1 | ForEach-Object { Add-Content -LiteralPath $logFile -Value $_ -Encoding utf8 }
+        if ($LASTEXITCODE -ne 0) {
+            & $git rebase --abort 2>$null | Out-Null
+            Log '✗ rebase 发生冲突，已回滚，本次中止，请手动处理冲突'
+            exit 1
+        }
+        Log '✓ 已与远端对齐'
+        $status = @(& $git status --porcelain)
+    }
     $ahead = (& $git rev-list --count 'origin/main..HEAD').Trim()
 
     if ($status.Count -eq 0 -and $ahead -eq '0') {
@@ -108,7 +122,13 @@ try {
 
     $env:GIT_TERMINAL_PROMPT = '0'
     & $git push origin main 2>&1 | ForEach-Object { Add-Content -LiteralPath $logFile -Value $_ -Encoding utf8 }
-    if ($LASTEXITCODE -ne 0) { Log '✗ push 失败（可能是凭据失效），本次不发版'; exit 1 }
+    if ($LASTEXITCODE -ne 0) {
+        Log 'push 被拒，尝试 rebase 后重试一次…'
+        & $git pull --rebase --autostash origin main 2>&1 | ForEach-Object { Add-Content -LiteralPath $logFile -Value $_ -Encoding utf8 }
+        if ($LASTEXITCODE -ne 0) { Log '✗ rebase 冲突，本次中止（本地提交仍在，未丢失）'; exit 1 }
+        & $git push origin main 2>&1 | ForEach-Object { Add-Content -LiteralPath $logFile -Value $_ -Encoding utf8 }
+        if ($LASTEXITCODE -ne 0) { Log '✗ push 仍失败（多为凭据失效），本次不发版'; exit 1 }
+    }
     Log '✓ 已推送到 GitHub'
 
     if (-not $hasCode) { Log '仅文档改动，不发 Release，结束'; return }
