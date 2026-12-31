@@ -17,7 +17,8 @@ param(
     [switch]$DryRun
 )
 
-$ErrorActionPreference = 'Stop'
+# 用 Continue：git 会把进度写到 stderr，5.1 下 Stop 会把 stderr 当成致命错误误中断
+$ErrorActionPreference = 'Continue'
 $root = $PSScriptRoot
 $git = 'git'
 
