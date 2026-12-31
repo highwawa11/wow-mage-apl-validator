@@ -1,0 +1,193 @@
+# 自动同步与发布：每天定时检查本机改动 → 有代码改动就编译 → 提交推送 → 打 tag → 发 Release
+#
+# 用法：
+#   powershell -ExecutionPolicy Bypass -File auto-publish.ps1            # 正常执行
+#   powershell -ExecutionPolicy Bypass -File auto-publish.ps1 -DryRun    # 只报告将做什么，不动仓库
+#
+# 规则：
+#   1) 无改动 → 直接退出
+#   2) 只有文档改动（README/LICENSE/脚本） → 只提交推送，不发 Release
+#   3) 有代码或资源改动（.cs / .csproj / .simc / 报告模板） → 先编译，编译不过就中止；
+#      编译通过则提交推送，打新 tag（从最近 tag 递增 patch，首次为 v1.0.0），发 Release 并附三个 zip
+#
+# 发布 Release 需要本目录下有 publish.config.local.ps1（已在 .gitignore 中），内容见 publish.config.example.ps1
+
+[CmdletBinding()]
+param(
+    [switch]$DryRun
+)
+
+$ErrorActionPreference = 'Stop'
+$root = $PSScriptRoot
+$git = 'git'
+
+# ---------- 日志 ----------
+$logDir = Join-Path $root '_logs'
+New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+$logFile = Join-Path $logDir ('publish-' + (Get-Date -Format 'yyyyMMdd') + '.log')
+
+function Log {
+    param([string]$Msg)
+    $line = '[' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '] ' + $Msg
+    Add-Content -LiteralPath $logFile -Value $line -Encoding utf8
+    Write-Host $line
+}
+
+# PowerShell 5.1 默认可能用旧 TLS，GitHub API 必须 TLS1.2+
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
+
+Log '──────── 自动发布开始 ────────'
+if ($DryRun) { Log '模式：DryRun（只报告，不提交/不推送/不发版）' }
+
+# ---------- 配置 ----------
+$cfgPath = Join-Path $root 'publish.config.local.ps1'
+$Owner = ''
+$Repo = ''
+$Token = ''
+if (Test-Path -LiteralPath $cfgPath) {
+    . $cfgPath
+    if ($GitHubOwner) { $Owner = $GitHubOwner }
+    if ($GitHubRepo) { $Repo = $GitHubRepo }
+    if ($GitHubToken) { $Token = $GitHubToken }
+}
+if (-not $Owner) { $Owner = 'highwawa11' }
+if (-not $Repo) { $Repo = 'wow-mage-apl-validator' }
+
+Push-Location -LiteralPath $root
+try {
+    # ---------- 是否有改动 ----------
+    $status = @(& $git status --porcelain)
+    if ($LASTEXITCODE -ne 0) { throw 'git status 失败，仓库可能有问题' }
+    & $git fetch origin --quiet 2>$null
+    $ahead = (& $git rev-list --count 'origin/main..HEAD').Trim()
+
+    if ($status.Count -eq 0 -and $ahead -eq '0') {
+        Log '没有改动，也无需推送，结束'
+        return
+    }
+    if ($status.Count -eq 0) { Log ('本地有 ' + $ahead + ' 个提交未推送，本次只推送') }
+
+    $changed = @($status | ForEach-Object { ($_ -replace '^.{2}\s+', '').Trim('"') })
+    if ($changed.Count -gt 0) { Log ('检测到 ' + $changed.Count + ' 个文件改动：') ; foreach ($c in $changed) { Log ('    ' + $c) } }
+
+    # ---------- 判断是否属于代码/资源改动 ----------
+    $codePatterns = @('\.cs$', '\.csproj$', '\.simc$', '\.sln$', 'html_head\.txt$', 'html_tail\.txt$')
+    $hasCode = $false
+    foreach ($c in $changed) {
+        foreach ($p in $codePatterns) { if ($c -match $p) { $hasCode = $true; break } }
+        if ($hasCode) { break }
+    }
+    if ($status.Count -eq 0) { $hasCode = $false }
+    Log ('改动类型：' + $(if ($hasCode) { '含代码/资源' } else { '仅文档' }))
+
+    # ---------- 编译（仅在有代码改动时） ----------
+    if ($hasCode) {
+        Log '开始编译三系…'
+        $buildOut = & (Join-Path $root 'build-all.ps1') 2>&1
+        $buildOut | ForEach-Object { Add-Content -LiteralPath $logFile -Value $_ -Encoding utf8 }
+        if ($LASTEXITCODE -ne 0 -or ($buildOut -join "`n") -match '编译失败') {
+            Log '✗ 编译失败，已中止（未提交、未发版），请查看上面的编译输出'
+            exit 1
+        }
+        Log '✓ 编译通过'
+    }
+
+    if ($DryRun) {
+        Log '[DryRun] 将执行的下一步：git add -A → commit → push'
+        if ($hasCode) { Log '[DryRun] 将打新 tag 并发 Release（三个 zip）' }
+        Log '──────── DryRun 结束 ────────'
+        return
+    }
+
+    # ---------- 提交并推送 ----------
+    & $git add -A
+    $msg = '自动同步 ' + (Get-Date -Format 'yyyy-MM-dd HH:mm')
+    if ($changed.Count -gt 0) { $msg = $msg + '（' + $changed.Count + ' 个文件）' }
+    & $git commit -m $msg --quiet
+    if ($LASTEXITCODE -ne 0) { Log '没有可提交的变更（可能只有未跟踪的空目录），继续' } else { Log ('✓ 已提交：' + $msg) }
+
+    $env:GIT_TERMINAL_PROMPT = '0'
+    & $git push origin main 2>&1 | ForEach-Object { Add-Content -LiteralPath $logFile -Value $_ -Encoding utf8 }
+    if ($LASTEXITCODE -ne 0) { Log '✗ push 失败（可能是凭据失效），本次不发版'; exit 1 }
+    Log '✓ 已推送到 GitHub'
+
+    if (-not $hasCode) { Log '仅文档改动，不发 Release，结束'; return }
+
+    # ---------- 计算新版本号 ----------
+    $tags = @(& $git tag --list 'v*' | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' })
+    if ($tags.Count -eq 0) {
+        $tag = 'v1.0.0'
+    } else {
+        $latest = $tags | Sort-Object { [version]($_ -replace '^v', '') } | Select-Object -Last 1
+        $v = [version]($latest -replace '^v', '')
+        $tag = 'v' + $v.Major + '.' + $v.Minor + '.' + ($v.Build + 1)
+    }
+    Log ('本次版本：' + $tag)
+
+    # ---------- 打包 ----------
+    $relDir = Join-Path $root '_release'
+    New-Item -ItemType Directory -Path $relDir -Force | Out-Null
+    $zips = @()
+    foreach ($suite in @('arcane', 'fire', 'frost')) {
+        $bin = Join-Path $root (Join-Path $suite 'bin\Release')
+        if (-not (Test-Path -LiteralPath $bin)) { throw ('缺少编译产物目录：' + $bin) }
+        $zipName = 'wow-' + $suite + '-apl-validator-' + $tag + '-win64.zip'
+        $zipPath = Join-Path $relDir $zipName
+        if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
+        Compress-Archive -Path (Join-Path $bin '*') -DestinationPath $zipPath -Force
+        $zips += $zipPath
+        Log ('✓ 打包 ' + $zipName)
+    }
+
+    # ---------- 打 tag ----------
+    & $git tag $tag
+    & $git push origin $tag 2>&1 | ForEach-Object { Add-Content -LiteralPath $logFile -Value $_ -Encoding utf8 }
+    if ($LASTEXITCODE -ne 0) { Log ('✗ tag 推送失败：' + $tag) }
+
+    # ---------- 发 Release ----------
+    if (-not $Token) {
+        Log '⚠ 未配置 GitHub token（publish.config.local.ps1），跳过 Release：代码已推送、tag 已创建，可手动在网页发版'
+        Log '──────── 结束 ────────'
+        return
+    }
+
+    $headers = @{
+        'Authorization'        = 'Bearer ' + $Token
+        'Accept'               = 'application/vnd.github+json'
+        'X-GitHub-Api-Version' = '2022-11-28'
+        'User-Agent'           = 'wow-apl-validator-autopublish'
+    }
+
+    $notes = @()
+    $notes += '自动化发布：' + (Get-Date -Format 'yyyy-MM-dd HH:mm')
+    $notes += ''
+    $notes += '本次改动文件：'
+    foreach ($c in $changed) { $notes += ('- ' + $c) }
+    $notes += ''
+    $notes += '附件：三系各自的 win64 包（含 exe 与 wcl_config.ini.example）'
+    $bodyJson = @{ tag_name = $tag; name = $tag; body = ($notes -join "`n"); draft = $false; prerelease = $false } | ConvertTo-Json -Depth 4
+
+    try {
+        $rel = Invoke-RestMethod -Method Post -Uri ("https://api.github.com/repos/$Owner/$Repo/releases") `
+            -Headers $headers -Body ([Text.Encoding]::UTF8.GetBytes($bodyJson)) -ContentType 'application/json; charset=utf-8'
+        Log ('✓ Release 已创建：' + $rel.html_url)
+        foreach ($z in $zips) {
+            $name = [uri]::EscapeDataString((Split-Path $z -Leaf))
+            $bytes = [IO.File]::ReadAllBytes($z)
+            Invoke-RestMethod -Method Post -Uri ("https://uploads.github.com/repos/$Owner/$Repo/releases/" + $rel.id + '/assets?name=' + $name) `
+                -Headers $headers -Body $bytes -ContentType 'application/zip' | Out-Null
+            Log ('✓ 已上传附件：' + (Split-Path $z -Leaf))
+        }
+        Log '──────── 自动发布完成 ────────'
+    } catch {
+        Log ('✗ Release 创建/上传失败：' + $_.Exception.Message)
+        if ($_.ErrorDetails) { Log ('  详情：' + $_.ErrorDetails.Message) }
+        Log '代码与 tag 已推送，可在网页手动补发 Release'
+        exit 1
+    }
+} catch {
+    Log ('✗ 异常：' + $_.Exception.Message)
+    exit 1
+} finally {
+    Pop-Location
+}

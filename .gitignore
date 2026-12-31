@@ -24,5 +24,10 @@
 **/*.zip
 **/*.html
 
-# 本机部署路径（个人配置）
+# 本机部署路径与发布凭据（个人配置）
 deploy.local.ps1
+publish.config.local.ps1
+
+# 自动发布产生的中间物
+_release/
+_logs/
