@@ -1,4 +1,4 @@
-# 自动同步与发布：每天定时检查本机改动 → 有代码改动就编译 → 提交推送 → 打 tag → 发 Release
+﻿# 自动同步与发布：每天定时检查本机改动 → 有代码改动就编译 → 提交推送 → 打 tag → 发 Release
 #
 # 用法：
 #   powershell -ExecutionPolicy Bypass -File auto-publish.ps1            # 正常执行
