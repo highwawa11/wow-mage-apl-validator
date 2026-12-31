@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace></RootNamespace>
+    <AssemblyName>奥法循环验证器_S3</AssemblyName>
+    <Product>奥法循环验证器 S3</Product>
+    <AssemblyTitle>奥法循环验证器 S3</AssemblyTitle>
+    <Description>魔兽世界奥法 APL 循环验证器：逐条核对 WCL 战斗日志与 SimulationCraft APL 的一致性</Description>
+    <Version>1.0.0</Version>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Copyright>Copyright © 2026</Copyright>
+    <Platforms>AnyCPU</Platforms>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Deterministic>true</Deterministic>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <!-- 报告模板以资源形式编进 exe：代码用 GetManifestResourceStream("html_head.txt") 读取，
+       因此必须把逻辑名固定为纯文件名，不能带命名空间前缀 -->
+  <ItemGroup>
+    <None Remove="html_head.txt" />
+    <None Remove="html_tail.txt" />
+    <EmbeddedResource Include="html_head.txt" LogicalName="html_head.txt" />
+    <EmbeddedResource Include="html_tail.txt" LogicalName="html_tail.txt" />
+  </ItemGroup>
+
+  <!-- 凭据模板随程序输出，方便使用者复制成 wcl_config.ini 后填自己的密钥 -->
+  <ItemGroup>
+    <None Update="wcl_config.ini.example" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="README.md" CopyToOutputDirectory="Never" />
+  </ItemGroup>
+
+</Project>
