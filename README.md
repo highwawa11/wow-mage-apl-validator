@@ -8,7 +8,7 @@ wow-mage-apl-validator · 魔兽世界法师循环验证器
 ## 下载与安装
 [Releases]((https://github.com/highwawa11/wow-mage-apl-validator)/releases/latest)
 ## 反馈与贡献
-- 发现 bug 或有功能建议，请提 [Issue](https://github.com/highwawa11/wow-mage-apl-validator/issues) 或NGA回帖，尽量附上**日志地址**、**截图**
+- 发现 bug 或有功能建议，请提 [Issue](https://github.com/highwawa11/wow-mage-apl-validator/issues) 或 NGA回帖，尽量附上**日志地址**、**截图**
 ## 许可证
 本项目基于 [MIT](LICENSE) 许可证开源。
 ## 免责声明
