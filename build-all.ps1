@@ -1,8 +1,12 @@
-# 一次编译三系验证器（按顺序调用各子目录的 build.ps1）
+﻿# 一次编译三系验证器（按顺序调用各子目录的 build.ps1）
 # 用法：powershell -ExecutionPolicy Bypass -File build-all.ps1 [-Configuration Release]
-# 若同目录存在 deploy.local.ps1，编译完会把 exe 复制到其中定义的运行目录
+# 默认只编译，不碰桌面上的运行目录；如需把 exe 复制到运行目录，显式加 -Deploy
+#（-Deploy 时读取同目录 deploy.local.ps1 里的 $Deploy 映射）
 
-param([string]$Configuration = 'Release')
+param(
+    [string]$Configuration = 'Release',
+    [switch]$Deploy
+)
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -18,9 +22,9 @@ foreach ($s in $suites) {
     $ok += $s
 }
 
-# 可选：部署到本机运行目录
+# 可选：仅在显式 -Deploy 时部署到本机运行目录
 $deployConf = Join-Path $root 'deploy.local.ps1'
-if (Test-Path -LiteralPath $deployConf) {
+if ($Deploy -and (Test-Path -LiteralPath $deployConf)) {
     . $deployConf
     if ($Deploy) {
         Write-Host ''

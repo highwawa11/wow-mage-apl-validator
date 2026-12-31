@@ -1,4 +1,4 @@
-# 一键编译：不依赖 .NET SDK，只用系统自带的 .NET Framework 4.8 + Visual Studio 的 Roslyn 编译器
+﻿# 一键编译：不依赖 .NET SDK，只用系统自带的 .NET Framework 4.8 + Visual Studio 的 Roslyn 编译器
 # 用法：powershell -ExecutionPolicy Bypass -File build.ps1   （产物在 bin\Release\）
 
 param([string]$Configuration = 'Release')

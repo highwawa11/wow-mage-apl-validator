@@ -98,6 +98,7 @@ try {
     # ---------- 编译（仅在有代码改动时） ----------
     if ($hasCode) {
         Log '开始编译三系…'
+        # 只编译，不传 -Deploy：自动化绝不覆盖桌面上的三个运行目录
         $buildOut = & (Join-Path $root 'build-all.ps1') 2>&1
         $buildOut | ForEach-Object { Add-Content -LiteralPath $logFile -Value $_ -Encoding utf8 }
         if ($LASTEXITCODE -ne 0 -or ($buildOut -join "`n") -match '编译失败') {
