@@ -8,7 +8,7 @@
 #   1) 无改动 → 直接退出
 #   2) 只有文档改动（README/LICENSE/脚本） → 只提交推送，不发 Release
 #   3) 有代码或资源改动（.cs / .csproj / .simc / 报告模板） → 先编译，编译不过就中止；
-#      编译通过则提交推送，打新 tag（从最近 tag 递增 patch，首次为 v1.0.0），发 Release 并附三个 zip
+#      编译通过则提交推送，打新 tag（沿用 v26.12.31.1 这种「v+年月日+当日序号」格式），发 Release 并附三个 zip
 #
 # 发布 Release 需要本目录下有 publish.config.local.ps1（已在 .gitignore 中），内容见 publish.config.example.ps1
 
@@ -133,15 +133,29 @@ try {
 
     if (-not $hasCode) { Log '仅文档改动，不发 Release，结束'; return }
 
-    # ---------- 计算新版本号 ----------
-    $tags = @(& $git tag --list 'v*' | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' })
-    if ($tags.Count -eq 0) {
-        $tag = 'v1.0.0'
-    } else {
-        $latest = $tags | Sort-Object { [version]($_ -replace '^v', '') } | Select-Object -Last 1
-        $v = [version]($latest -replace '^v', '')
-        $tag = 'v' + $v.Major + '.' + $v.Minor + '.' + ($v.Build + 1)
+    if (-not $Token) {
+        Log '⚠ 未配置 GitHub token（publish.config.local.ps1 里的 $GitHubToken）'
+        Log '  本次只推送代码：不打 tag、不发 Release，避免出现「有 tag 却没版本」的半成品'
+        Log '  填好 token 后，下次有代码改动时会自动打 tag 并发布'
+        Log '──────── 结束 ────────'
+        return
     }
+
+    # ---------- 计算新版本号（沿用现有风格：v26.12.31.1 = v + 年月日 + 当日第几次） ----------
+    & $git fetch origin --tags --quiet 2>$null | Out-Null
+    $datePart = Get-Date -Format 'yy.MM.dd'
+    $prefix = 'v' + $datePart + '.'
+    $sameDay = @(& $git tag --list ($prefix + '*'))
+    $n = 1
+    if ($sameDay.Count -gt 0) {
+        $maxN = 0
+        foreach ($t in $sameDay) {
+            $seg = $t.Substring($prefix.Length)
+            if ($seg -match '^\d+$' -and [int]$seg -gt $maxN) { $maxN = [int]$seg }
+        }
+        $n = $maxN + 1
+    }
+    $tag = $prefix + $n
     Log ('本次版本：' + $tag)
 
     # ---------- 打包 ----------
@@ -165,12 +179,6 @@ try {
     if ($LASTEXITCODE -ne 0) { Log ('✗ tag 推送失败：' + $tag) }
 
     # ---------- 发 Release ----------
-    if (-not $Token) {
-        Log '⚠ 未配置 GitHub token（publish.config.local.ps1），跳过 Release：代码已推送、tag 已创建，可手动在网页发版'
-        Log '──────── 结束 ────────'
-        return
-    }
-
     $headers = @{
         'Authorization'        = 'Bearer ' + $Token
         'Accept'               = 'application/vnd.github+json'
