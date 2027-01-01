@@ -34,6 +34,27 @@ function Log {
     Write-Host $line
 }
 
+# 跑一条 git 命令，把输出一并写进日志，返回「退出码 + 输出」供上层判断
+function Run-Git {
+    param([string[]]$GitArgs)
+    $tmp = Join-Path $env:TEMP ('git_' + [guid]::NewGuid().ToString('N') + '.log')
+    & $git @GitArgs *> $tmp
+    $code = $LASTEXITCODE
+    $out = ''
+    if (Test-Path -LiteralPath $tmp) {
+        $out = [IO.File]::ReadAllText($tmp)
+        if ($out.Trim()) { Add-Content -LiteralPath $logFile -Value $out.TrimEnd() -Encoding utf8 }
+        Remove-Item -LiteralPath $tmp -Force
+    }
+    return [pscustomobject]@{ Code = $code; Out = $out }
+}
+
+# 判断输出是否属于「连不上 GitHub」这类网络故障（可重试），而不是仓库状态问题
+function Test-NetworkFailure {
+    param([string]$Text)
+    return ($Text -match 'Could not connect|Connection was reset|unable to access|timed out|Timeout|RPC failed|early EOF|Connection reset')
+}
+
 # PowerShell 5.1 默认可能用旧 TLS，GitHub API 必须 TLS1.2+
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
 
@@ -61,18 +82,28 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'git status 失败，仓库可能有问题' }
 
     # 先与远端对齐：远端可能有人在网页上改过文件，不对齐会导致 push 被拒
-    & $git fetch origin main --quiet 2>$null | Out-Null
-    $behind = (& $git rev-list --count 'HEAD..origin/main').Trim()
-    if ($behind -ne '0') {
-        Log ('本地落后远端 ' + $behind + ' 个提交，先 rebase 对齐…')
-        & $git pull --rebase --autostash origin main 2>&1 | ForEach-Object { Add-Content -LiteralPath $logFile -Value $_ -Encoding utf8 }
-        if ($LASTEXITCODE -ne 0) {
-            & $git rebase --abort 2>$null | Out-Null
-            Log '✗ rebase 发生冲突，已回滚，本次中止，请手动处理冲突'
-            exit 1
+    # 网络不通时不阻断本地提交，只在日志里记一笔，等推送阶段再重试
+    $rf = Run-Git @('fetch', 'origin', 'main')
+    if ($rf.Code -ne 0) {
+        Log '⚠ fetch 失败（连不上 GitHub），跳过远端对齐，先把本地改动处理好，推送阶段再重试'
+    } else {
+        $behind = (& $git rev-list --count 'HEAD..origin/main').Trim()
+        if ($behind -ne '0') {
+            Log ('本地落后远端 ' + $behind + ' 个提交，先 rebase 对齐…')
+            $rp0 = Run-Git @('pull', '--rebase', '--autostash', 'origin', 'main')
+            if ($rp0.Code -ne 0) {
+                & $git rebase --abort 2>$null | Out-Null
+                if (Test-NetworkFailure $rp0.Out) {
+                    Log '⚠ 对齐时网络中断，已结束 rebase 流程，继续按本地状态处理'
+                } else {
+                    Log '✗ rebase 发生冲突，已回滚，本次中止，请手动处理冲突'
+                    exit 1
+                }
+            } else {
+                Log '✓ 已与远端对齐'
+                $status = @(& $git status --porcelain)
+            }
         }
-        Log '✓ 已与远端对齐'
-        $status = @(& $git status --porcelain)
     }
     $ahead = (& $git rev-list --count 'origin/main..HEAD').Trim()
 
@@ -135,15 +166,39 @@ try {
     & $git commit -m $msg --quiet
     if ($LASTEXITCODE -ne 0) { Log '没有可提交的变更（可能只有未跟踪的空目录），继续' } else { Log ('✓ 已提交：' + $msg) }
 
+    # ---------- 推送到 GitHub（网络不稳时重试 3 次，退避 20/40 秒） ----------
     $env:GIT_TERMINAL_PROMPT = '0'
-    & $git push origin main 2>&1 | ForEach-Object { Add-Content -LiteralPath $logFile -Value $_ -Encoding utf8 }
-    if ($LASTEXITCODE -ne 0) {
-        Log 'push 被拒，尝试 rebase 后重试一次…'
-        & $git pull --rebase --autostash origin main 2>&1 | ForEach-Object { Add-Content -LiteralPath $logFile -Value $_ -Encoding utf8 }
-        if ($LASTEXITCODE -ne 0) { Log '✗ rebase 冲突，本次中止（本地提交仍在，未丢失）'; exit 1 }
-        & $git push origin main 2>&1 | ForEach-Object { Add-Content -LiteralPath $logFile -Value $_ -Encoding utf8 }
-        if ($LASTEXITCODE -ne 0) { Log '✗ push 仍失败（多为凭据失效），本次不发版'; exit 1 }
+    $pushed = $false
+    for ($try = 1; $try -le 3; $try++) {
+        $r = Run-Git @('push', 'origin', 'main')
+        if ($r.Code -eq 0) { $pushed = $true; break }
+
+        if (Test-NetworkFailure $r.Out) {
+            if ($try -lt 3) {
+                $wait = 20 * $try
+                Log ('⚠ 第 ' + $try + ' 次推送失败：连不上 GitHub（网络问题），' + $wait + ' 秒后重试…')
+                Start-Sleep -Seconds $wait
+                continue
+            }
+            Log '✗ 连续 3 次推送失败（网络连不上 GitHub）。代码已提交在本地，下次运行会自动补推、补发版'
+            return
+        }
+
+        # 不是网络问题 → 多半是远端有新提交，先对齐再重试
+        Log 'push 被拒，尝试与远端对齐后重试…'
+        $rf2 = Run-Git @('fetch', 'origin', 'main')
+        if ($rf2.Code -ne 0) { Log '✗ 对齐失败：连不上 GitHub，本次中止，本地提交已保留'; return }
+        $behind2 = (& $git rev-list --count 'HEAD..origin/main').Trim()
+        if ($behind2 -eq '0') { Log '✗ 远端无新提交但 push 仍被拒（检查权限/分支保护），本地提交已保留'; return }
+        $rp2 = Run-Git @('pull', '--rebase', '--autostash', 'origin', 'main')
+        if ($rp2.Code -ne 0) {
+            & $git rebase --abort 2>$null | Out-Null
+            if (Test-NetworkFailure $rp2.Out) { Log '⚠ 对齐时网络中断，本次中止，本地提交已保留'; return }
+            Log '✗ rebase 冲突，已回滚，本地提交保留，请手动处理 conflict'; return
+        }
+        Log '✓ 已与远端对齐，重试推送'
     }
+    if (-not $pushed) { Log '✗ 推送未成功，本地提交保留'; return }
     Log '✓ 已推送到 GitHub'
 
     if (-not $hasCode) { Log '仅文档改动，不发 Release，结束'; return }
@@ -188,10 +243,15 @@ try {
         Log ('✓ 打包 ' + $zipName)
     }
 
-    # ---------- 打 tag ----------
+    # ---------- 打 tag（网络不稳时重试） ----------
     & $git tag $tag
-    & $git push origin $tag 2>&1 | ForEach-Object { Add-Content -LiteralPath $logFile -Value $_ -Encoding utf8 }
-    if ($LASTEXITCODE -ne 0) { Log ('✗ tag 推送失败：' + $tag) }
+    $tagPushed = $false
+    for ($try = 1; $try -le 3; $try++) {
+        $rt = Run-Git @('push', 'origin', $tag)
+        if ($rt.Code -eq 0) { $tagPushed = $true; break }
+        if ($try -lt 3) { Log ('⚠ tag 推送失败（第 ' + $try + ' 次），10 秒后重试…'); Start-Sleep -Seconds 10 }
+    }
+    if (-not $tagPushed) { Log ('✗ tag 推送失败：' + $tag + '；Release 仍会尝试创建，失败则下次补') }
 
     # ---------- 发 Release ----------
     $headers = @{
@@ -227,15 +287,33 @@ try {
     $notes += '附件：三系各自的 win64 包（含 exe 与 wcl_config.ini.example）。为保持版本快照完整，三系一律全量上传。'
     $bodyJson = @{ tag_name = $tag; name = $tag; body = ($notes -join "`n"); draft = $false; prerelease = $false } | ConvertTo-Json -Depth 4
 
+    # GitHub API 调用：网络类错误重试，凭据/参数类错误（401/403/404/422）立即失败
+    function Invoke-GitHub {
+        param([string]$Uri, [byte[]]$Body, [string]$ContentType, [int]$MaxTry = 3)
+        for ($i = 1; $i -le $MaxTry; $i++) {
+            try {
+                return Invoke-RestMethod -Method Post -Uri $Uri -Headers $headers -Body $Body -ContentType $ContentType
+            } catch {
+                $status = 0
+                try { $status = [int]$_.Exception.Response.StatusCode } catch { }
+                if ($status -eq 401 -or $status -eq 403 -or $status -eq 404 -or $status -eq 422) { throw }
+                if ($i -lt $MaxTry) {
+                    Log ('⚠ GitHub 请求失败（第 ' + $i + ' 次）：' + $_.Exception.Message + '，' + (10 * $i) + ' 秒后重试…')
+                    Start-Sleep -Seconds (10 * $i)
+                } else { throw }
+            }
+        }
+    }
+
     try {
-        $rel = Invoke-RestMethod -Method Post -Uri ("https://api.github.com/repos/$Owner/$Repo/releases") `
-            -Headers $headers -Body ([Text.Encoding]::UTF8.GetBytes($bodyJson)) -ContentType 'application/json; charset=utf-8'
+        $rel = Invoke-GitHub -Uri ("https://api.github.com/repos/$Owner/$Repo/releases") `
+            -Body ([Text.Encoding]::UTF8.GetBytes($bodyJson)) -ContentType 'application/json; charset=utf-8'
         Log ('✓ Release 已创建：' + $rel.html_url)
         foreach ($z in $zips) {
             $name = [uri]::EscapeDataString((Split-Path $z -Leaf))
             $bytes = [IO.File]::ReadAllBytes($z)
-            Invoke-RestMethod -Method Post -Uri ("https://uploads.github.com/repos/$Owner/$Repo/releases/" + $rel.id + '/assets?name=' + $name) `
-                -Headers $headers -Body $bytes -ContentType 'application/zip' | Out-Null
+            Invoke-GitHub -Uri ("https://uploads.github.com/repos/$Owner/$Repo/releases/" + $rel.id + '/assets?name=' + $name) `
+                -Body $bytes -ContentType 'application/zip' | Out-Null
             Log ('✓ 已上传附件：' + (Split-Path $z -Leaf))
         }
         Log '──────── 自动发布完成 ────────'
