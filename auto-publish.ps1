@@ -97,6 +97,14 @@ if (Test-Path -LiteralPath $cfgPath) {
 if (-not $Owner) { $Owner = 'highwawa11' }
 if (-not $Repo) { $Repo = 'wow-mage-apl-validator' }
 
+# GitHub API 请求头（只在有 token 时才用得上）
+$headers = @{
+    'Authorization'        = 'Bearer ' + $Token
+    'Accept'               = 'application/vnd.github+json'
+    'X-GitHub-Api-Version' = '2022-11-28'
+    'User-Agent'           = 'wow-apl-validator-autopublish'
+}
+
 Push-Location -LiteralPath $root
 try {
     # ---------- 是否有改动 ----------
@@ -154,6 +162,27 @@ try {
                 $rootLevelCode = $pendingScope.RootLevel
                 $notesChanged = @($pendingFiles | Where-Object { $_ -match ($script:CodePatterns -join '|') })
                 foreach ($f in $notesChanged) { Log ('    待补发文件：' + $f) }
+            }
+        }
+    }
+
+    # ---------- 再一个补发场景：tag 已推上去但 Release 没建成（比如 token 权限不足），补建同一 tag 的 Release ----------
+    $reuseTag = ''
+    if (-not $hasCode -and $Token) {
+        $lastTag2 = (& $git describe --tags --abbrev=0 2>$null)
+        if ($lastTag2) {
+            $relMissing = $false
+            try {
+                Invoke-RestMethod -Uri ("https://api.github.com/repos/$Owner/$Repo/releases/tags/" + [uri]::EscapeDataString($lastTag2)) -Headers $headers | Out-Null
+            } catch {
+                $st = 0
+                try { $st = [int]$_.Exception.Response.StatusCode } catch { }
+                if ($st -eq 404) { $relMissing = $true } else { Log ('⚠ 查询 ' + $lastTag2 + ' 的 Release 失败（HTTP ' + $st + '），跳过补建检查') }
+            }
+            if ($relMissing) {
+                Log ('⚠ ' + $lastTag2 + ' 有 tag 但没有 Release，本次补建同一 tag 的 Release')
+                $reuseTag = $lastTag2
+                $hasCode = $true
             }
         }
     }
@@ -242,21 +271,26 @@ try {
     }
 
     # ---------- 计算新版本号（沿用现有风格：v26.12.31.1 = v + 年月日 + 当日第几次） ----------
-    & $git fetch origin --tags --quiet 2>$null | Out-Null
-    $datePart = Get-Date -Format 'yy.MM.dd'
-    $prefix = 'v' + $datePart + '.'
-    $sameDay = @(& $git tag --list ($prefix + '*'))
-    $n = 1
-    if ($sameDay.Count -gt 0) {
-        $maxN = 0
-        foreach ($t in $sameDay) {
-            $seg = $t.Substring($prefix.Length)
-            if ($seg -match '^\d+$' -and [int]$seg -gt $maxN) { $maxN = [int]$seg }
+    if ($reuseTag) {
+        $tag = $reuseTag
+        Log ('复用已有 tag：' + $tag + '（不再新建 tag）')
+    } else {
+        & $git fetch origin --tags --quiet 2>$null | Out-Null
+        $datePart = Get-Date -Format 'yy.MM.dd'
+        $prefix = 'v' + $datePart + '.'
+        $sameDay = @(& $git tag --list ($prefix + '*'))
+        $n = 1
+        if ($sameDay.Count -gt 0) {
+            $maxN = 0
+            foreach ($t in $sameDay) {
+                $seg = $t.Substring($prefix.Length)
+                if ($seg -match '^\d+$' -and [int]$seg -gt $maxN) { $maxN = [int]$seg }
+            }
+            $n = $maxN + 1
         }
-        $n = $maxN + 1
+        $tag = $prefix + $n
+        Log ('本次版本：' + $tag)
     }
-    $tag = $prefix + $n
-    Log ('本次版本：' + $tag)
 
     # ---------- 打包 ----------
     $relDir = Join-Path $root '_release'
@@ -274,23 +308,20 @@ try {
     }
 
     # ---------- 打 tag（网络不稳时重试） ----------
-    & $git tag $tag
-    $tagPushed = $false
-    for ($try = 1; $try -le 3; $try++) {
-        $rt = Run-Git @('push', 'origin', $tag)
-        if ($rt.Code -eq 0) { $tagPushed = $true; break }
-        if ($try -lt 3) { Log ('⚠ tag 推送失败（第 ' + $try + ' 次），10 秒后重试…'); Start-Sleep -Seconds 10 }
+    if ($reuseTag) {
+        Log ('跳过打 tag：复用已存在的 ' + $tag)
+    } else {
+        & $git tag $tag
+        $tagPushed = $false
+        for ($try = 1; $try -le 3; $try++) {
+            $rt = Run-Git @('push', 'origin', $tag)
+            if ($rt.Code -eq 0) { $tagPushed = $true; break }
+            if ($try -lt 3) { Log ('⚠ tag 推送失败（第 ' + $try + ' 次），10 秒后重试…'); Start-Sleep -Seconds 10 }
+        }
+        if (-not $tagPushed) { Log ('✗ tag 推送失败：' + $tag + '；Release 仍会尝试创建，失败则下次补') }
     }
-    if (-not $tagPushed) { Log ('✗ tag 推送失败：' + $tag + '；Release 仍会尝试创建，失败则下次补') }
 
     # ---------- 发 Release ----------
-    $headers = @{
-        'Authorization'        = 'Bearer ' + $Token
-        'Accept'               = 'application/vnd.github+json'
-        'X-GitHub-Api-Version' = '2022-11-28'
-        'User-Agent'           = 'wow-apl-validator-autopublish'
-    }
-
     $suiteLabel = @{ arcane = 'arcane（奥法）'; fire = 'fire（火法）'; frost = 'frost（冰法）' }
     $changedLabels = @()
     foreach ($s in $codeSuites) { $changedLabels += $suiteLabel[$s] }
@@ -300,7 +331,9 @@ try {
     $notes = @()
     $notes += '自动化发布：' + (Get-Date -Format 'yyyy-MM-dd HH:mm')
     $notes += ''
-    if ($changedLabels.Count -ge $allSuites.Count) {
+    if ($reuseTag) {
+        $notes += ('**补建 Release**：代码状态与已存在的 tag ' + $reuseTag + ' 一致，三系包为同源码编译产物。')
+    } elseif ($changedLabels.Count -ge $allSuites.Count) {
         $notes += '**本次代码改动：三系均有改动**，三系均为本次新编译产物。'
     } elseif ($rootLevelCode) {
         $notes += '**本次代码改动：根级公共文件（解决方案/构建配置）**，三系均为本次新编译产物。'
@@ -348,9 +381,18 @@ try {
         }
         Log '──────── 自动发布完成 ────────'
     } catch {
-        Log ('✗ Release 创建/上传失败：' + $_.Exception.Message)
+        $st3 = 0
+        try { $st3 = [int]$_.Exception.Response.StatusCode } catch { }
+        Log ('✗ Release 创建/上传失败（HTTP ' + $st3 + '）：' + $_.Exception.Message)
         if ($_.ErrorDetails) { Log ('  详情：' + $_.ErrorDetails.Message) }
-        Log '代码与 tag 已推送，可在网页手动补发 Release'
+        if ($st3 -eq 403 -or $st3 -eq 401) {
+            Log '  这是 token 权限问题，不是脚本问题。修法二选一：'
+            Log '    A. fine-grained token：打开该 token 的编辑页 → Repository access 勾选本仓库 → Repository permissions 里把 Contents 设为 Read and write'
+            Log '    B. 换 classic token：Settings → Developer settings → Tokens (classic)，勾选 repo 权限'
+            Log '  改完 token 后重跑本脚本即可：tag 已存在时会自动补建 Release，不会重复打 tag'
+        } else {
+            Log '代码与 tag 已推送，可在网页手动补发 Release'
+        }
         exit 1
     }
 } catch {
