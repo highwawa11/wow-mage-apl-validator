@@ -55,6 +55,28 @@ function Test-NetworkFailure {
     return ($Text -match 'Could not connect|Connection was reset|unable to access|timed out|Timeout|RPC failed|early EOF|Connection reset')
 }
 
+# 把文件清单归类：哪些子项目有代码/资源改动；根级公共文件单独标记
+$script:CodePatterns = @('\.cs$', '\.csproj$', '\.simc$', '\.sln$', 'html_head\.txt$', 'html_tail\.txt$')
+$script:AllSuites = @('arcane', 'fire', 'frost')
+
+function Get-CodeScope {
+    param([string[]]$Paths)
+    $hitSuites = @()
+    $rootLevel = $false
+    foreach ($c in $Paths) {
+        $isCode = $false
+        foreach ($p in $script:CodePatterns) { if ($c -match $p) { $isCode = $true; break } }
+        if (-not $isCode) { continue }
+        $norm = $c -replace '\\', '/'
+        $hit = $false
+        foreach ($s in $script:AllSuites) {
+            if ($norm -like ($s + '/*')) { if ($hitSuites -notcontains $s) { $hitSuites += $s }; $hit = $true; break }
+        }
+        if (-not $hit) { $rootLevel = $true }
+    }
+    return [pscustomobject]@{ HasCode = (($hitSuites.Count -gt 0) -or $rootLevel); Suites = $hitSuites; RootLevel = $rootLevel }
+}
+
 # PowerShell 5.1 默认可能用旧 TLS，GitHub API 必须 TLS1.2+
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
 
@@ -107,33 +129,41 @@ try {
     }
     $ahead = (& $git rev-list --count 'origin/main..HEAD').Trim()
 
-    if ($status.Count -eq 0 -and $ahead -eq '0') {
-        Log '没有改动，也无需推送，结束'
-        return
-    }
-    if ($status.Count -eq 0) { Log ('本地有 ' + $ahead + ' 个提交未推送，本次只推送') }
-
     $changed = @($status | ForEach-Object { ($_ -replace '^.{2}\s+', '').Trim('"') })
     if ($changed.Count -gt 0) { Log ('检测到 ' + $changed.Count + ' 个文件改动：') ; foreach ($c in $changed) { Log ('    ' + $c) } }
 
     # ---------- 判断是否属于代码/资源改动，并记录是哪一系 ----------
-    $codePatterns = @('\.cs$', '\.csproj$', '\.simc$', '\.sln$', 'html_head\.txt$', 'html_tail\.txt$')
-    $allSuites = @('arcane', 'fire', 'frost')
-    $codeSuites = @()        # 本次有代码改动的子项目
-    $rootLevelCode = $false  # 根级公共文件（.sln 等）改动，视作三系都受影响
-    foreach ($c in $changed) {
-        $isCode = $false
-        foreach ($p in $codePatterns) { if ($c -match $p) { $isCode = $true; break } }
-        if (-not $isCode) { continue }
-        $norm = $c -replace '\\', '/'
-        $hit = $false
-        foreach ($s in $allSuites) {
-            if ($norm -like ($s + '/*')) { if ($codeSuites -notcontains $s) { $codeSuites += $s }; $hit = $true; break }
+    $allSuites = $script:AllSuites
+    $scope = Get-CodeScope -Paths $changed
+    if ($status.Count -eq 0) { $scope = [pscustomobject]@{ HasCode = $false; Suites = @(); RootLevel = $false } }
+    $hasCode = $scope.HasCode
+    $codeSuites = @($scope.Suites)
+    $rootLevelCode = $scope.RootLevel
+
+    # ---------- 补发检测：上次有代码改动却没发成版（网络断、tag/上传失败），这次自动补 ----------
+    $notesChanged = $changed
+    if (-not $hasCode) {
+        $lastTag = (& $git describe --tags --abbrev=0 2>$null)
+        if ($lastTag) {
+            $pendingFiles = @(& $git diff --name-only ($lastTag + '..HEAD') 2>$null)
+            $pendingScope = Get-CodeScope -Paths $pendingFiles
+            if ($pendingScope.HasCode) {
+                Log ('⚠ ' + $lastTag + ' 之后有代码改动还没发版，本次补发')
+                $hasCode = $true
+                $codeSuites = @($pendingScope.Suites)
+                $rootLevelCode = $pendingScope.RootLevel
+                $notesChanged = @($pendingFiles | Where-Object { $_ -match ($script:CodePatterns -join '|') })
+                foreach ($f in $notesChanged) { Log ('    待补发文件：' + $f) }
+            }
         }
-        if (-not $hit) { $rootLevelCode = $true }
     }
-    $hasCode = ($codeSuites.Count -gt 0) -or $rootLevelCode
-    if ($status.Count -eq 0) { $hasCode = $false; $codeSuites = @(); $rootLevelCode = $false }
+
+    if ($status.Count -eq 0 -and $ahead -eq '0' -and -not $hasCode) {
+        Log '没有改动，也无需推送或补发，结束'
+        return
+    }
+    if ($status.Count -eq 0 -and $ahead -eq '0') { Log '本地无改动，仅补发已推送但未发版的代码改动' }
+
     Log ('改动类型：' + $(if ($hasCode) { '含代码/资源（' + $(if ($rootLevelCode) { '根级公共文件' } else { $codeSuites -join '、' }) + '）' } else { '仅文档' }))
 
     # ---------- 编译（仅在有代码改动时） ----------
@@ -152,7 +182,7 @@ try {
     if ($DryRun) {
         Log '[DryRun] 将执行的下一步：git add -A → commit → push'
         if ($hasCode) {
-            $dryLabel = if ($rootLevelCode) { '根级公共文件' } else { $codeSuites -join '、' }
+            $dryLabel = if ($codeSuites.Count -ge 3) { '三系' } elseif ($rootLevelCode) { '根级公共文件' } else { $codeSuites -join '、' }
             Log ('[DryRun] 将打新 tag 并发 Release（三个 zip 全量上传，说明里标注：' + $dryLabel + ' 有改动）')
         }
         Log '──────── DryRun 结束 ────────'
@@ -270,10 +300,10 @@ try {
     $notes = @()
     $notes += '自动化发布：' + (Get-Date -Format 'yyyy-MM-dd HH:mm')
     $notes += ''
-    if ($rootLevelCode) {
-        $notes += '**本次代码改动：根级公共文件（解决方案/构建配置）**，三系均为本次新编译产物。'
-    } elseif ($changedLabels.Count -ge $allSuites.Count) {
+    if ($changedLabels.Count -ge $allSuites.Count) {
         $notes += '**本次代码改动：三系均有改动**，三系均为本次新编译产物。'
+    } elseif ($rootLevelCode) {
+        $notes += '**本次代码改动：根级公共文件（解决方案/构建配置）**，三系均为本次新编译产物。'
     } else {
         $notes += ('**本次代码改动：' + ($changedLabels -join '、') + '**')
         if ($untouchedLabels.Count -gt 0) {
@@ -282,7 +312,7 @@ try {
     }
     $notes += ''
     $notes += '本次改动文件：'
-    foreach ($c in $changed) { $notes += ('- ' + $c) }
+    foreach ($c in $notesChanged) { $notes += ('- ' + $c) }
     $notes += ''
     $notes += '附件：三系各自的 win64 包（含 exe 与 wcl_config.ini.example）。为保持版本快照完整，三系一律全量上传。'
     $bodyJson = @{ tag_name = $tag; name = $tag; body = ($notes -join "`n"); draft = $false; prerelease = $false } | ConvertTo-Json -Depth 4
