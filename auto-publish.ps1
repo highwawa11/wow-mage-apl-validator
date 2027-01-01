@@ -180,9 +180,15 @@ try {
                 if ($st -eq 404) { $relMissing = $true } else { Log ('⚠ 查询 ' + $lastTag2 + ' 的 Release 失败（HTTP ' + $st + '），跳过补建检查') }
             }
             if ($relMissing) {
-                Log ('⚠ ' + $lastTag2 + ' 有 tag 但没有 Release，本次补建同一 tag 的 Release')
-                $reuseTag = $lastTag2
-                $hasCode = $true
+                $tagDiff = @(& $git diff --name-only ($lastTag2 + '..HEAD') 2>$null)
+                $tagScope = Get-CodeScope -Paths $tagDiff
+                if ($tagScope.HasCode) {
+                    Log ('⚠ ' + $lastTag2 + ' 这个 tag 之后代码又变了，不适合补建旧 tag 的包；留到下次正常发版')
+                } else {
+                    Log ('⚠ ' + $lastTag2 + ' 有 tag 但没有 Release，本次补建同一 tag 的 Release')
+                    $reuseTag = $lastTag2
+                    $hasCode = $true
+                }
             }
         }
     }
@@ -193,7 +199,8 @@ try {
     }
     if ($status.Count -eq 0 -and $ahead -eq '0') { Log '本地无改动，仅补发已推送但未发版的代码改动' }
 
-    Log ('改动类型：' + $(if ($hasCode) { '含代码/资源（' + $(if ($rootLevelCode) { '根级公共文件' } else { $codeSuites -join '、' }) + '）' } else { '仅文档' }))
+    if ($reuseTag) { Log '改动类型：补建 Release（复用已有 tag）' }
+    else { Log ('改动类型：' + $(if ($hasCode) { '含代码/资源（' + $(if ($rootLevelCode) { '根级公共文件' } else { $codeSuites -join '、' }) + '）' } else { '仅文档' })) }
 
     # ---------- 编译（仅在有代码改动时） ----------
     if ($hasCode) {
