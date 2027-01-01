@@ -85,15 +85,25 @@ try {
     $changed = @($status | ForEach-Object { ($_ -replace '^.{2}\s+', '').Trim('"') })
     if ($changed.Count -gt 0) { Log ('检测到 ' + $changed.Count + ' 个文件改动：') ; foreach ($c in $changed) { Log ('    ' + $c) } }
 
-    # ---------- 判断是否属于代码/资源改动 ----------
+    # ---------- 判断是否属于代码/资源改动，并记录是哪一系 ----------
     $codePatterns = @('\.cs$', '\.csproj$', '\.simc$', '\.sln$', 'html_head\.txt$', 'html_tail\.txt$')
-    $hasCode = $false
+    $allSuites = @('arcane', 'fire', 'frost')
+    $codeSuites = @()        # 本次有代码改动的子项目
+    $rootLevelCode = $false  # 根级公共文件（.sln 等）改动，视作三系都受影响
     foreach ($c in $changed) {
-        foreach ($p in $codePatterns) { if ($c -match $p) { $hasCode = $true; break } }
-        if ($hasCode) { break }
+        $isCode = $false
+        foreach ($p in $codePatterns) { if ($c -match $p) { $isCode = $true; break } }
+        if (-not $isCode) { continue }
+        $norm = $c -replace '\\', '/'
+        $hit = $false
+        foreach ($s in $allSuites) {
+            if ($norm -like ($s + '/*')) { if ($codeSuites -notcontains $s) { $codeSuites += $s }; $hit = $true; break }
+        }
+        if (-not $hit) { $rootLevelCode = $true }
     }
-    if ($status.Count -eq 0) { $hasCode = $false }
-    Log ('改动类型：' + $(if ($hasCode) { '含代码/资源' } else { '仅文档' }))
+    $hasCode = ($codeSuites.Count -gt 0) -or $rootLevelCode
+    if ($status.Count -eq 0) { $hasCode = $false; $codeSuites = @(); $rootLevelCode = $false }
+    Log ('改动类型：' + $(if ($hasCode) { '含代码/资源（' + $(if ($rootLevelCode) { '根级公共文件' } else { $codeSuites -join '、' }) + '）' } else { '仅文档' }))
 
     # ---------- 编译（仅在有代码改动时） ----------
     if ($hasCode) {
@@ -110,7 +120,10 @@ try {
 
     if ($DryRun) {
         Log '[DryRun] 将执行的下一步：git add -A → commit → push'
-        if ($hasCode) { Log '[DryRun] 将打新 tag 并发 Release（三个 zip）' }
+        if ($hasCode) {
+            $dryLabel = if ($rootLevelCode) { '根级公共文件' } else { $codeSuites -join '、' }
+            Log ('[DryRun] 将打新 tag 并发 Release（三个 zip 全量上传，说明里标注：' + $dryLabel + ' 有改动）')
+        }
         Log '──────── DryRun 结束 ────────'
         return
     }
@@ -188,13 +201,30 @@ try {
         'User-Agent'           = 'wow-apl-validator-autopublish'
     }
 
+    $suiteLabel = @{ arcane = 'arcane（奥法）'; fire = 'fire（火法）'; frost = 'frost（冰法）' }
+    $changedLabels = @()
+    foreach ($s in $codeSuites) { $changedLabels += $suiteLabel[$s] }
+    $untouchedLabels = @()
+    foreach ($s in $allSuites) { if ($codeSuites -notcontains $s) { $untouchedLabels += $suiteLabel[$s] } }
+
     $notes = @()
     $notes += '自动化发布：' + (Get-Date -Format 'yyyy-MM-dd HH:mm')
+    $notes += ''
+    if ($rootLevelCode) {
+        $notes += '**本次代码改动：根级公共文件（解决方案/构建配置）**，三系均为本次新编译产物。'
+    } elseif ($changedLabels.Count -ge $allSuites.Count) {
+        $notes += '**本次代码改动：三系均有改动**，三系均为本次新编译产物。'
+    } else {
+        $notes += ('**本次代码改动：' + ($changedLabels -join '、') + '**')
+        if ($untouchedLabels.Count -gt 0) {
+            $notes += ($untouchedLabels -join '、') + ' 本次未改代码，包内为同源码重编产物（功能与上一版一致）。'
+        }
+    }
     $notes += ''
     $notes += '本次改动文件：'
     foreach ($c in $changed) { $notes += ('- ' + $c) }
     $notes += ''
-    $notes += '附件：三系各自的 win64 包（含 exe 与 wcl_config.ini.example）'
+    $notes += '附件：三系各自的 win64 包（含 exe 与 wcl_config.ini.example）。为保持版本快照完整，三系一律全量上传。'
     $bodyJson = @{ tag_name = $tag; name = $tag; body = ($notes -join "`n"); draft = $false; prerelease = $false } | ConvertTo-Json -Depth 4
 
     try {
