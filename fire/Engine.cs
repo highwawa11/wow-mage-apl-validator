@@ -17,6 +17,7 @@ static class Engine
 {
     public const int LeadMs = 40;
     public const int ToleranceMs = 40;
+    public const double MetGraceSec = 0.3;   // 流星 CD 判断窗口（秒）
 
     static int LineOf(Cfg cfg, string list, string action, string cond)
     {
@@ -158,7 +159,8 @@ static class Engine
     }
 
     static ExpResult Eval(Cfg cfg, string spec, bool aoe, List<Cast> allCasts, Dictionary<int, List<AuraEv>> auras,
-                          DateTime execStart, DateTime tDec, DateTime tStart, out State st, bool skipMeteor = false)
+                          DateTime execStart, DateTime tDec, DateTime tStart, out State st, bool skipMeteor = false,
+                          string actualSp = "")
     {
         var r = new ExpResult();
         st = new State();
@@ -166,6 +168,19 @@ static class Engine
         st.Heating = ActiveAt(auras, Ids.Heating, tDec);
         // 炽热连击：正常只在判定时点已存在时生效；仅额外容忍施法起点后同一服务器 tick 内（≤10ms）才写入日志的触发
         st.Hot = ActiveAt(auras, Ids.Hot, tDec) || ActiveWithin(auras, Ids.Hot, tDec, LeadMs + 10);
+        // 火球/霜火箭刚读完、下一手就是炎爆/烈焰风暴：炽热连击由这发的爆击把热力迸发转化而来，
+        // 日志里 AURA_APPLIED 常滞后几百毫秒（伤害落地才记），此时按这发的转化放行（只对本行实际是炎爆/烈焰风暴生效）
+        if (!st.Hot && (actualSp == "pyro" || actualSp == "flame"))
+        {
+            bool justFinished = false;
+            foreach (Cast c in allCasts)
+            {
+                if (c.Sp != "fireball" && c.Sp != "frostfire") continue;
+                if (c.T < tStart.AddMilliseconds(-150) || c.T > tStart.AddMilliseconds(60)) continue;
+                justFinished = true; break;
+            }
+            if (justFinished && ActiveWithin(auras, Ids.Hot, tDec, 450)) st.Hot = true;
+        }
         st.Comb = ActiveAt(auras, Ids.Combust, tDec);
         st.Hyper = ActiveAt(auras, Ids.Hyper, tDec);
         st.Shimmer = ActiveWithin(auras, Ids.Shimmer, tDec, 750);
@@ -185,6 +200,9 @@ static class Engine
         st.MetCdRemain = lastMet == DateTime.MinValue ? 0 : Math.Max(0, metCd - mcd);
         st.CombSoon = ccd >= cfg.CombustionCd - cfg.PrecastSec;
         st.MetReady = mcd >= metCd;
+        // CD 判断窗口：回放本身有几十毫秒误差，日志里这一行实际打的正是流星时，
+        // CD 只差一点点（≤300ms）也算就绪，避免「刚好卡着 CD 打出来」被误判。
+        if (!st.MetReady && actualSp == "meteor" && mcd + MetGraceSec >= metCd) st.MetReady = true;
         if (skipMeteor) st.MetReady = false;
         st.ScorchExec = tStart >= execStart.AddMilliseconds(-LeadMs);
         st.RecentScorchHeat = RecentScorchHeat(allCasts, auras, tStart, cfg);
@@ -248,7 +266,7 @@ static class Engine
                     else { r.Sp = "pyro"; r.Line = LineOf(cfg, "sf_combustion", "pyroblast", "buff.hot_streak.react"); r.Why = "燃烧即将就绪且已有炽热连击：先打炎爆术"; }
                     return r;
                 }
-                if (st.ScorchExec)
+                if (st.ScorchExec && cfg.HasScorch)
                 {
                     r.Sp = "scorch"; r.Line = LineOf(cfg, "sf_combustion", "scorch", "buff.combustion.down");
                     r.Why = "燃烧即将就绪且目标已进入斩杀：预读灼烧";
@@ -273,8 +291,16 @@ static class Engine
                     else { r.Sp = "pyro"; r.Line = LineOf(cfg, "sf_combustion", "pyroblast", "prev_gcd.1.scorch"); r.Why = "燃烧单体 + " + tag + "：炎爆术"; }
                     return r;
                 }
-                r.Sp = "scorch"; r.Line = LineStarts(cfg, "actions.sf_combustion+=/scorch");
-                r.Why = "燃烧中无炽热连击/无灼烧接炎爆条件：APL 兜底灼烧";
+                if (cfg.HasScorch)
+                {
+                    r.Sp = "scorch"; r.Line = LineStarts(cfg, "actions.sf_combustion+=/scorch");
+                    r.Why = "燃烧中无炽热连击/无灼烧接炎爆条件：APL 兜底灼烧";
+                }
+                else
+                {
+                    r.Sp = "fireball"; r.Line = LineExact(cfg, "actions.sf_combustion+=/fireball");
+                    r.Why = "燃烧中无炽热连击：未点灼烧天赋（talent.scorch 不满足），按 APL 落到兜底火球术";
+                }
                 return r;
             }
             // sf_filler
@@ -285,10 +311,16 @@ static class Engine
                 else { r.Sp = "pyro"; r.Line = LineOf(cfg, "sf_filler", "pyroblast", "prev_gcd.1.scorch"); r.Why = "非燃烧单体 + " + tag + "：炎爆术"; }
                 return r;
             }
-            if (st.ScorchExec || st.Shimmer)
+            if ((st.ScorchExec || st.Shimmer) && cfg.HasScorch)
             {
                 r.Sp = "scorch"; r.Line = LineOf(cfg, "sf_filler", "scorch", "");
                 r.Why = st.ScorchExec ? "目标已进入斩杀：灼烧" : "热能闪光 Heat Shimmer 触发：灼烧";
+                return r;
+            }
+            if ((st.ScorchExec || st.Shimmer) && !cfg.HasScorch)
+            {
+                r.Sp = "fireball"; r.Line = LineOf(cfg, "sf_filler", "fireball", "");
+                r.Why = "未点灼烧天赋（talent.scorch 不满足）：" + (st.ScorchExec ? "斩杀期的灼烧行" : "热能闪光转为灼烧的行") + "跳过，按 APL 落到兜底火球术";
                 return r;
             }
             r.Sp = "fireball"; r.Line = LineOf(cfg, "sf_filler", "fireball", "");
@@ -426,6 +458,15 @@ static class Engine
         string detected = !string.IsNullOrEmpty(guid) ? LogParser.DetectSpec(path, guid) : "";
         string spec = cfg.SpecMode == "auto" ? (detected == "" ? "sunfury" : detected) : cfg.SpecMode;
         DateTime execStart = FindExecStart(casts, auras, cfg);
+        // 天赋检查：APL 里 `scorch,if=talent.scorch` 这类行只在天赋已点时才存在。
+        // 日志本身不含天赋信息，按「整份日志有没有灼烧施法」推断：一次都没有 → 视为未点灼烧，
+        // 这些行跳过，落到下一行（fireball / 火球术）。
+        bool scorchSeen = false;
+        foreach (Cast c in casts) if (c.Sp == "scorch") { scorchSeen = true; break; }
+        cfg.HasScorch = scorchSeen;
+        cfg.TalentNote = scorchSeen
+            ? "灼烧 Scorch：日志中出现过灼烧施法 → 按已点天赋（APL `talent.scorch` 行参与判定）"
+            : "灼烧 Scorch：整份日志没有灼烧施法 → 按未点天赋（APL 中 `talent.scorch` 相关行动跳过，落到 fireball 火球术）";
         // 单体/AOE 模式判断：把 点燃/流星/烈焰风暴/临界爆发符文 的伤害按 0.5s 内的命中聚合为一次判定事件，
         // 数该次命中的不同目标数：≥4 → AOE 候选，1~3 → 单体候选；连续两次同向候选才切换模式（参考奥法验证器）。
         var aoeObs = BuildAoeObs(dmg);
@@ -524,14 +565,14 @@ static class Engine
                 }
                 else
                 {
-                    exp = Eval(cfg, spec, aoeMode, casts, auras, execStart, tDec, tStart, out st);
+                    exp = Eval(cfg, spec, aoeMode, casts, auras, execStart, tDec, tStart, out st, false, row.Sp);
                     row.St = st;
                 }
                 // 期望为流星但下一手实际就是流星：本技能跳过流星条件，改判其他条件
                 if (exp.Sp == "meteor" && ri + 1 < rows.Count && rows[ri + 1].Sp == "meteor")
                 {
                     State stSkip;
-                    ExpResult eSkip = Eval(cfg, spec, aoeMode, casts, auras, execStart, tDec, tStart, out stSkip, true);
+                    ExpResult eSkip = Eval(cfg, spec, aoeMode, casts, auras, execStart, tDec, tStart, out stSkip, true, row.Sp);
                     eSkip.Why += "（下一手实际为流星，本次跳过流星条件改判其他条件）";
                     exp = eSkip;
                     row.St = stSkip;
@@ -576,8 +617,8 @@ static class Engine
                     // 判定时点前后 ±40 ms 内状态变化导致期望不同 → 边界（实际符合另一侧）
                     State dummy;
                     DateTime tLate = tStart.AddMilliseconds(80), tEarly = tStart.AddMilliseconds(-80);
-                    ExpResult eLate = Eval(cfg, spec, row.Aoe, casts, auras, execStart, tLate.AddMilliseconds(-LeadMs), tLate, out dummy);
-                    ExpResult eEarly = Eval(cfg, spec, row.Aoe, casts, auras, execStart, tEarly.AddMilliseconds(-LeadMs), tEarly, out dummy);
+                    ExpResult eLate = Eval(cfg, spec, row.Aoe, casts, auras, execStart, tLate.AddMilliseconds(-LeadMs), tLate, out dummy, false, row.Sp);
+                    ExpResult eEarly = Eval(cfg, spec, row.Aoe, casts, auras, execStart, tEarly.AddMilliseconds(-LeadMs), tEarly, out dummy, false, row.Sp);
                     string alt = null;
                     if (row.Sp == eLate.Sp) alt = eLate.Sp;
                     else if (row.Sp == eEarly.Sp) alt = eEarly.Sp;
@@ -589,7 +630,8 @@ static class Engine
                     else
                     {
                         row.Grade = "偏差"; row.IsDeviation = true;
-                        row.Why = "偏差：实际[" + Ids.Name(row.Sp) + "]，APL 期望[" + Ids.Name(row.Exp) + "]。" + row.Why;
+                        row.Tag = DevTag(row);
+                        row.Why = "偏差[" + Code(row.Tag) + "]：实际[" + Ids.Name(row.Sp) + "]，APL 期望[" + Ids.Name(row.Exp) + "]。" + row.Why;
                     }
                 }
                 rs.Rows.Add(row);
@@ -600,6 +642,33 @@ static class Engine
             sets.Add(rs);
         }
         return sets;
+    }
+
+    // 偏差分类标号（参考奥法验证器）：每一类偏差给固定编号 + 短标签，
+    // 编号由成因决定，跨场次稳定；时间轴「判定」列显示 D<n>，左下偏差明细按整条标签分组。
+    public static string DevTag(Row row)
+    {
+        string code, desc;
+        bool comb = row.St != null && row.St.Comb;
+        if (row.Sp == "fireblast")
+        {
+            if (row.St != null && row.St.Hot) { code = "D4"; desc = "火冲有炽热连击"; }
+            else { code = "D3"; desc = "火冲无热力迸发"; }
+        }
+        else if (row.Sp == "combust") { code = "D6"; desc = "燃烧时机未到"; }
+        else if (row.Sp == "meteor") { code = "D5"; desc = "流星条件未满足"; }
+        else if (row.Exp == "meteor") { code = "D8"; desc = "该先打流星"; }
+        else if (comb) { code = "D1"; desc = "燃烧阶段优先级"; }
+        else if (row.Why != null && row.Why.IndexOf("燃烧即将就绪") >= 0) { code = "D2"; desc = "燃烧预读窗口"; }
+        else { code = "D7"; desc = "填充优先级不符"; }
+        return code + " " + desc;
+    }
+
+    public static string Code(string tag)
+    {
+        if (string.IsNullOrEmpty(tag)) return "";
+        int sp = tag.IndexOf(' ');
+        return sp > 0 ? tag.Substring(0, sp) : tag;
     }
 
     public static string StateStr(State s)
@@ -622,6 +691,7 @@ static class Engine
         sb.AppendLine();
         sb.AppendLine("- APL：`" + cfg.Src + "`（" + (cfg.AplText ?? "").Replace("\r", "").Split('\n').Length + " 行）");
         sb.AppendLine("- 判定口径：施法起点前 " + LeadMs + " ms 读取状态；状态在 ±" + ToleranceMs + " ms 内变化且实际符合另一侧时记为「边界」，不计入一致率分母。");
+        if (!string.IsNullOrEmpty(cfg.TalentNote)) sb.AppendLine("- 天赋检查：" + cfg.TalentNote);
         sb.AppendLine("- 燃烧 CD 按 " + cfg.CombustionCd.ToString("0.0", CultureInfo.InvariantCulture) + "s，流星 CD：日怒 " + cfg.SfMeteorCd.ToString("0.0", CultureInfo.InvariantCulture) + "s / 霜火 " + cfg.FfMeteorCd.ToString("0.0", CultureInfo.InvariantCulture) + "s；灼烧执行阶段由日志中首个非燃烧/非热能闪光的灼烧推断。");
         sb.AppendLine("- 自动分支：出现霜火箭（431044）→ 霜火 Frostfire，否则 → 日怒 Sunfury；单体/AOE 模式按 点燃（12654）/流星/烈焰风暴（2120）/临界爆发符文（1325140）每 0.5s 聚合命中的不同目标数判断：≥4 为 AOE 候选、1~3 为单体候选，连续两次同向确认后切换（无伤害事件时回退为战斗名目标数 ≥4）。");
         sb.AppendLine();

@@ -3837,55 +3837,75 @@ gridTl.ColumnHeadersDefaultCellStyle.BackColor = Theme.HeadBg;
             return;
         }
         var sb = new StringBuilder();
-        // v32：详情页只给结果，不再逐条附解释（括号里的口径说明、飞弹扣层那一段都去掉）
-        sb.AppendLine("场次：第 " + (r.Pi + 1) + " 场 · 本场内 "
-            + (r.T - pulls[r.Pi].Start).TotalSeconds.ToString("F1") + " 秒 · "
-            + r.T.ToString("HH:mm:ss"));
-        sb.AppendLine("实际施法：" + r.Name);
-        sb.AppendLine("APL 期望：" + (r.Exp == "border" ? "边界"
-            : (Ids.DecSp.Contains(r.Exp ?? "") ? Ids.Cn[r.Exp] : "不参与判定")));
+        // v115：参照奥法验证器，双击时间轴改成「判定详情」：先给结论，再给 APL 依据，再给判定时点的逐项状态，最后给原因
         string verdict;
         if (Verdict.Ignored(r, ignoreSet)) verdict = "已忽略";
         else if (r.Grade == "init") verdict = "起手不参与判定";
-        else if (!string.IsNullOrEmpty(r.Tag)) verdict = "偏差 · " + r.Tag;
+        else if (!string.IsNullOrEmpty(r.Tag)) verdict = "偏差";
         else if (r.Exp == "border") verdict = "边界";
         else if (r.Exp == null) verdict = "不参与判定";
         else verdict = "一致";
-        sb.AppendLine("判定：" + verdict);
+        sb.AppendLine("【" + verdict + "】  " + (r.T - pulls[r.Pi].Start).TotalSeconds.ToString("F1")
+            + "s   实际：" + Ids.Lab(r.Sp));
+        if (!string.IsNullOrEmpty(r.Tag)) sb.AppendLine("偏差分类：" + r.Tag);
+        sb.AppendLine("APL 期望：" + (r.Exp == "border" ? "边界（±40 ms 窗口两端不一致）"
+            : (Ids.DecSp.Contains(r.Exp ?? "") ? Ids.Lab(r.Exp) : "不参与判定")));
+        sb.AppendLine("当前模式：" + (r.Aoe ? "AOE" : "单体")
+            + "（按 寒冰宝珠/暴风雪/临界爆发符文/解离射线/碎裂 命中目标数自动判断；"
+            + (cfg.Spec == "spellslinger" ? "疾咒阈值 2" : "霜火阈值 5") + "）");
         if (r.AplLine > 0)
         {
-            sb.AppendLine("APL 对应行：L" + r.AplLine);
-            sb.AppendLine("　" + cfg.Line(r.AplLine));
+            sb.AppendLine("APL 行号：L" + r.AplLine);
+            sb.AppendLine("APL 原文：");
+            sb.AppendLine("  " + cfg.Line(r.AplLine));
         }
-        if (!string.IsNullOrEmpty(r.Why)) sb.AppendLine("窗口说明：" + r.Why);
         sb.AppendLine();
-        sb.AppendLine("冰川尖刺（Glacial Spike!）：" + (r.GS > 0 ? "可施放" : "无"));
-        sb.AppendLine("冻结（Freezing）：" + r.Frz + " 层");
-        sb.AppendLine("冰冷智慧（Brain Freeze）：" + (r.BF > 0 ? "在线" : "无"));
-        sb.AppendLine("寒冰指（Fingers of Frost）：" + r.FoF + " 层");
-        sb.AppendLine("热能真空（Thermal Void）：" + (r.TV > 0 ? "在线" : "无"));
-        sb.AppendLine("冰刺（Icicles）：" + r.Icicles + " 层"
-            + (r.Comet > 0 ? " · 彗星风暴（Comet Storm!）可施放" : "")
-            + (r.FFE > 0 ? " · 霜火赋能（Frostfire Empowerment）在线" : "")
-            + (r.FreezingRain > 0 ? " · 冻雨（Freezing Rain）在线" : ""));
-        sb.AppendLine("寒冰宝珠（Frozen Orb）：" + (r.OrbReady ? "可用" : "CD " + r.OrbRemain.ToString("F1") + "s"));
-        sb.AppendLine("冰霜射线（Ray of Frost）：" + (r.RayReady ? "可用（" + r.RayCharges + " 层）" : "CD " + r.RayTimer.ToString("F1") + "s"));
-        sb.AppendLine("冰风暴（Flurry）：" + (r.FlurryReady ? "可用（" + r.FlurryCharges + " 层）" : "CD " + r.FlurryTimer.ToString("F1") + "s"));
-        sb.AppendLine("上一技能：" + (r.Prev == null ? "无" : (Ids.Cn.ContainsKey(r.Prev) ? Ids.Cn[r.Prev] : r.Prev)));
-        sb.AppendLine("AOE 模式：" + (r.Aoe ? "AOE" : "单体"));
+        sb.AppendLine("判定状态（施法起点 " + r.Start.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture)
+            + "，判定时点 = 起点前 40 ms）：");
+        sb.AppendLine("  " + Engine.StateStr(r));
+        sb.AppendLine("  冰川尖刺 Glacial Spike：" + (r.GS > 0 ? "可施放" : "无")
+            + (r.GSAfter >= 0 ? "（打完后 " + r.GSAfter + "）" : ""));
+        sb.AppendLine("  冻结 Freezing：" + r.Frz + " 层"
+            + (r.FrzAfter >= 0 && r.FrzAfter != r.Frz ? " → 打完后 " + r.FrzAfter + " 层" : ""));
+        sb.AppendLine("  冰冷智慧 Brain Freeze：" + (r.BF > 0 ? "在线" : "无"));
+        sb.AppendLine("  寒冰指 Fingers of Frost：" + r.FoF + " 层"
+            + (r.FoFAfter >= 0 && r.FoFAfter != r.FoF ? " → 打完后 " + r.FoFAfter + " 层" : ""));
+        sb.AppendLine("  热能真空 Thermal Void：" + (r.TV > 0 ? "在线" : "无"));
+        sb.AppendLine("  冰刺 Icicles：" + r.Icicles + " 层");
+        sb.AppendLine("  彗星风暴 Comet Storm：" + (r.Comet > 0 ? "可施放" : "无"));
+        sb.AppendLine("  霜火赋能 Frostfire Empowerment：" + (r.FFE > 0 ? "在线" : "无"));
+        sb.AppendLine("  冻雨 Freezing Rain：" + (r.FreezingRain > 0 ? "在线" : "无"));
+        sb.AppendLine("  寒冰宝珠 Frozen Orb：" + (r.OrbReady ? "可用" : "CD " + r.OrbRemain.ToString("F1") + "s"));
+        sb.AppendLine("  冰霜射线 Ray of Frost：" + (r.RayReady ? "可用（" + r.RayCharges + " 层充能）" : "CD " + r.RayTimer.ToString("F1") + "s"));
+        sb.AppendLine("  冰风暴 Flurry：" + (r.FlurryReady ? "有充能（" + r.FlurryCharges + " 层）" : "无充能（剩 " + r.FlurryTimer.ToString("F1") + "）"));
+        sb.AppendLine("  命中目标数：" + Math.Max(1, r.Hits) + " 个");
+        sb.AppendLine("  上一发被检查法术：" + (r.Prev == null ? "无" : Ids.Lab(r.Prev)));
+        sb.AppendLine();
+        sb.AppendLine("原因说明：");
+        sb.AppendLine("  " + WhySummary(r));
+        string cd = CondDesc(r);
+        if (!string.IsNullOrEmpty(cd))
+        {
+            sb.AppendLine("  APL L" + r.AplLine + " 成立的条件：");
+            sb.AppendLine(cd);
+        }
+        if (!string.IsNullOrEmpty(r.Why)) sb.AppendLine("  " + r.Why);
+        sb.AppendLine();
+        sb.AppendLine("施法成功时间：" + r.T.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture)
+            + "（施法起点 " + r.Start.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture) + "）");
 
         var f = new SkyForm
         {
-            Text = "施法详情 · 第 " + (r.Pi + 1) + " 场 "
+            Text = "判定详情 · 第 " + (r.Pi + 1) + " 场 " + Ids.Lab(r.Sp) + " "
                 + (r.T - pulls[r.Pi].Start).TotalSeconds.ToString("F1") + "s",
-            ClientSize = new Size(460, 340),
+            ClientSize = new Size(560, 520),
             StartPosition = FormStartPosition.CenterParent, Font = Theme.Ui
         };
         var box = new TextBox
         {
-            Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill,
+            Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = true, Dock = DockStyle.Fill,
             BackColor = Theme.Panel, ForeColor = Theme.Fg, Font = Theme.Mono, BorderStyle = BorderStyle.None,
-            Text = sb.ToString()
+            Text = sb.ToString().Replace("\r\n", "\n").Replace("\n", "\r\n")
         };
         var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10), BackColor = Color.Transparent };
         host.Controls.Add(box);
@@ -3915,6 +3935,140 @@ gridTl.ColumnHeadersDefaultCellStyle.BackColor = Theme.HeadBg;
             return;
         }
         f.ShowDialog(this);
+    }
+
+    // v115：判定详情里的「原因说明」——第一句先给结论，再按 APL 行原文认出是哪一条、把判定时点的实际值代进去
+    string WhySummary(Row r)
+    {
+        if (Verdict.Ignored(r, ignoreSet)) return "这一行已被忽略，不计入一致率统计。";
+        if (r.Grade == "init") return "本场前 3 个法术属于起手，不参与判定。";
+        if (r.Exp == "border")
+            return "判定时点前后 40 ms 两端判出的期望不同（一边是本行、一边是相邻动作），按边界处理，不计入偏差。";
+        if (string.IsNullOrEmpty(r.Tag))
+            return r.Exp == null ? "这一行不参与判定。" : "实战施法与 APL 期望一致（期望 " + Ids.Lab(r.Exp) + "）。";
+        string orbSt = r.OrbReady ? "可用" : "剩 " + r.OrbRemain.ToString("F1", CultureInfo.InvariantCulture) + "s";
+        string code = Verdict.Code(r);
+        if (code == "D2") return "寒冰宝珠已经可用（" + orbSt + "，判定窗口 0.75s），但这一发没有先打寒冰宝珠。";
+        if (code == "D3") return "寒冰宝珠的 CD 还没走完（" + orbSt + "，超出 0.75s 判定窗口），却提前打出了寒冰宝珠。";
+        if (code == "D4") return "冰风暴有充能（" + r.FlurryCharges + " 层），但这一发没有先打冰风暴。";
+        if (code == "D5") return "冰风暴没有充能、或优先级不足以插在这一发之前，仍然打出了冰风暴。";
+        if (code == "D6") return "冰川尖刺的 proc 在身上（buff.glacial_spike.react），却没有先打冰川尖刺。";
+        if (code == "D7") return "冰川尖刺的 proc 不在身上，仍然打出了冰川尖刺。";
+        if (code == "D8") return "寒冰指已经 2 层（buff.fingers_of_frost.react=2），却没有先打冰枪术。";
+        if (code == "D9") return "冻结已到 " + r.Frz + " 层（达到冰枪术的冻结门槛），却没有先打冰枪术。";
+        if (code == "D10") return "冰枪术的条件不符（寒冰指 / 冻结层数都不够），仍然打出了冰枪术。";
+        if (code == "D11") return "暴风雪已可用（AOE 且冻雨在线），却没有先打暴风雪。";
+        if (code == "D12") return "暴风雪的条件不符，仍然打出了暴风雪。";
+        if (code == "D13") return "冰霜射线可用（" + (r.RayReady ? r.RayCharges + " 层充能" : "CD 剩 " + r.RayTimer.ToString("F1", CultureInfo.InvariantCulture) + "s") + "），却没有先打冰霜射线。";
+        if (code == "D14") return "彗星风暴的 proc 在身上，却没有先打彗星风暴。";
+        if (code == "D15") return "彗星风暴的 proc 不在身上，仍然打出了彗星风暴。";
+        if (code == "D16") return "按 APL 这一发应该打填充（" + Ids.Lab(r.Exp) + "），实际打了 " + Ids.Lab(r.Sp) + "。";
+        return "期望 " + (r.Exp == null ? "不参与判定" : Ids.Lab(r.Exp)) + "，实际 " + Ids.Lab(r.Sp) + "。";
+    }
+
+    static bool HasTxt(string t, string s)
+    { return t.IndexOf(s, StringComparison.OrdinalIgnoreCase) >= 0; }
+
+    // 按这一行 APL 原文的关键词认出是哪一条，再把判定时点的实测值代进每个条件
+    string CondDesc(Row r)
+    {
+        int ln = r.AplLine;
+        string txt = ln > 0 ? (cfg.Line(ln) ?? "") : "";
+        if (txt.Length == 0) return "";
+        bool sp = cfg.Spec == "spellslinger";
+        int tg = Math.Max(1, r.Hits);
+        string orbSt = r.OrbReady ? "可用" : "剩 " + r.OrbRemain.ToString("F1", CultureInfo.InvariantCulture) + "s";
+        string raySt = r.RayReady ? "可用（" + r.RayCharges + " 层充能）" : "剩 " + r.RayTimer.ToString("F1", CultureInfo.InvariantCulture) + "s";
+        string flSt = r.FlurryReady ? "有充能（" + r.FlurryCharges + " 层）" : "无充能（剩 " + r.FlurryTimer.ToString("F1", CultureInfo.InvariantCulture) + "）";
+        string tvSt = r.TV > 0 ? "在线" : "不在";
+        var list = new List<string>();
+
+        if (HasTxt(txt, "glacial_spike"))
+        {
+            list.Add("冰川尖刺 proc 在身上（buff.glacial_spike.react） —— 实测 " + (r.GS > 0 ? "有" : "无"));
+        }
+        else if (HasTxt(txt, "frozen_orb"))
+        {
+            if (sp)
+                list.Add("热能真空不在（buff.thermal_void.down） —— 实测" + tvSt);
+            else
+            {
+                list.Add("热能真空不在（buff.thermal_void.down），或 目标数 ≥ 5（active_enemies>=5）");
+                list.Add("　　实测：热能真空" + tvSt + "、命中目标 " + tg + " 个");
+            }
+            list.Add("寒冰宝珠 CD：" + orbSt + "（判定窗口 0.75s）");
+        }
+        else if (HasTxt(txt, "ray_of_frost"))
+        {
+            if (HasTxt(txt, "hand_of_frost_4"))
+                list.Add("没有点出寒冰之手等级 4（!talent.hand_of_frost_4） —— 实测 " + (cfg.HasHandOfFrost4 ? "点出了（本行不成立）" : "没点出"));
+            else if (HasTxt(txt, "frostfire_empowerment"))
+            {
+                list.Add("目标数 ≤ 2，或 没有霜火赋能（active_enemies<=2|!buff.frostfire_empowerment.react）");
+                list.Add("　　实测：命中目标 " + tg + " 个、" + (r.FFE > 0 ? "霜火赋能在线" : "没有霜火赋能"));
+            }
+            else if (HasTxt(txt, "icicles"))
+            {
+                list.Add("冰刺 ≤ 2，或 目标数 ≥ 3（buff.icicles.react<=2|active_enemies>=3）");
+                list.Add("　　实测：冰刺 " + r.Icicles + " 层、命中目标 " + tg + " 个");
+                list.Add("寒冰宝珠剩余 > 6s（cooldown.frozen_orb.remains>6） —— 实测 " + orbSt);
+            }
+            else if (HasTxt(txt, "charges=2"))
+                list.Add("冰霜射线 2 层充能、且当前满 2 层（charges=2） —— 实测 " + raySt);
+            list.Add("冰霜射线 —— 实测 " + raySt);
+        }
+        else if (HasTxt(txt, "comet_storm"))
+        {
+            list.Add("彗星风暴 proc 在身上（buff.comet_storm.react） —— 实测 " + (r.Comet > 0 ? "有" : "无"));
+        }
+        else if (HasTxt(txt, "flurry"))
+        {
+            if (HasTxt(txt, "brain_freeze"))
+            {
+                list.Add("冰冷智慧在线（buff.brain_freeze.react） —— 实测 " + (r.BF > 0 ? "在线" : "无"));
+                list.Add("热能真空不在（buff.thermal_void.down） —— 实测" + tvSt);
+                list.Add("冰风暴 —— 实测 " + flSt);
+            }
+            else
+                list.Add("冰风暴有充能（cooldown_react） —— 实测 " + flSt);
+        }
+        else if (HasTxt(txt, "ice_lance"))
+        {
+            if (HasTxt(txt, "react=2"))
+                list.Add("寒冰指 2 层（buff.fingers_of_frost.react=2） —— 实测 " + r.FoF + " 层");
+            else if (HasTxt(txt, "stack>=11"))
+                list.Add("冻结 ≥ 11 层（debuff.freezing.stack>=11） —— 实测 " + r.Frz + " 层");
+            else if (HasTxt(txt, "stack>11"))
+            {
+                list.Add("冻结 > 11 层 或 有寒冰指（debuff.freezing.stack>11|buff.fingers_of_frost.react）");
+                list.Add("　　实测：冻结 " + r.Frz + " 层、寒冰指 " + r.FoF + " 层");
+                list.Add("热能真空在线（buff.thermal_void.up） —— 实测" + tvSt);
+            }
+            else if (HasTxt(txt, "stack>5"))
+            {
+                list.Add("冻结 > 5 层 或 有寒冰指（debuff.freezing.stack>5|buff.fingers_of_frost.react）");
+                list.Add("　　实测：冻结 " + r.Frz + " 层、寒冰指 " + r.FoF + " 层");
+                list.Add("热能真空不在（buff.thermal_void.down） —— 实测" + tvSt);
+            }
+            else
+                list.Add("寒冰指 " + r.FoF + " 层 / 冻结 " + r.Frz + " 层");
+        }
+        else if (HasTxt(txt, "blizzard"))
+        {
+            list.Add("暴风雪这一行在验证器里不参与判定（只用于 AOE 命中目标数判断）");
+        }
+        else if (HasTxt(txt, "frostbolt"))
+        {
+            list.Add("上面各条都不成立，最后落到填充（frostbolt / frostfire）");
+            list.Add("　　冰川尖刺 " + (r.GS > 0 ? "有" : "无") + "、寒冰宝珠 " + orbSt + "、冰霜射线 " + raySt);
+            list.Add("　　彗星风暴 " + (r.Comet > 0 ? "有" : "无") + "、冰风暴 " + flSt + "、寒冰指 " + r.FoF + " 层、冻结 " + r.Frz + " 层、热能真空" + tvSt);
+        }
+        else
+            list.Add(txt);
+
+        var sb = new StringBuilder();
+        for (int i = 0; i < list.Count; i++) sb.AppendLine("    " + list[i]);
+        return sb.ToString().TrimEnd(new char[] { '\r', '\n' });
     }
 
     // v110：死亡行的详情窗（同一套外观，只给时间与后果）

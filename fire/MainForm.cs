@@ -31,6 +31,8 @@ class MainForm : Form
     string guid = "";
     List<ResultSet> sets = new List<ResultSet>();
     WclReport wclRep;
+    WclFight curFight;
+    WclActor curActor;
     string shotPath;
     bool loading = false;
     bool building = false;
@@ -48,11 +50,29 @@ class MainForm : Form
     ComboBox cmbFight, cmbActor, cmbSpec;
     SpellCombo cmbSpell;
     List<string> spellSel = new List<string>();
-    Form spellPop;
+    PopupPanel spellPop;
     CheckedListBox spellList;
     bool spellSync = false;
     bool loadingSpell = false;
     DateTime spellPopShown = DateTime.MinValue;
+    PopupDismissFilter popFilter;
+
+    // 浮层是主窗体内的面板，所以不会有 Deactivate；改用消息过滤器：点到面板以外就收起（点法术框本身交给 ToggleSpellPop）
+    class PopupDismissFilter : IMessageFilter
+    {
+        readonly MainForm host;
+        public PopupDismissFilter(MainForm h) { host = h; }
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (m.Msg != 0x0201 && m.Msg != 0x0204) return false;
+            if (host.spellPop == null || !host.spellPop.Visible) return false;
+            Control c = Control.FromHandle(m.HWnd);
+            if (c == host.cmbSpell) return false;
+            for (Control p = c; p != null; p = p.Parent) if (p == host.spellPop) return false;
+            host.HideSpellPop();
+            return false;
+        }
+    }
     static readonly string[] SpellKeys = new string[] { "", "fireball", "frostfire", "pyro", "flame", "meteor", "scorch", "fireblast", "combust" };
     static readonly string[] SpellLabels = new string[] { "全部法术", "火球术", "霜火箭", "炎爆术", "烈焰风暴", "流星", "灼烧", "火焰冲击", "燃烧" };
     CheckBox chkOnly;
@@ -64,7 +84,28 @@ class MainForm : Form
     HashSet<string> ignoreCls = new HashSet<string>();
     HashSet<string> ignoreRows = new HashSet<string>();
 
-    static string CatKey(Row r) { return r.Sp + "|" + r.Exp + "|" + r.AplLine; }
+    // 偏差分类键：优先用引擎写入的标号（D1/D2…），没有标号时回退到 法术|期望|APL行
+    static string CatKey(Row r)
+    {
+        string code = Engine.Code(r == null ? null : r.Tag);
+        return code.Length > 0 ? code : (r.Sp + "|" + r.Exp + "|" + r.AplLine);
+    }
+    static string CatLabel(Row r)
+    {
+        if (r != null && !string.IsNullOrEmpty(r.Tag)) return r.Tag;
+        return Ids.Name(r.Sp) + (r.Exp != r.Sp ? "→" + Ids.Name(r.Exp) : "") + " L" + r.AplLine;
+    }
+    // 时间轴「判定」列文字：偏差带分类标号，便于对照左下偏差明细
+    static string GradeTxt(Row r)
+    {
+        if (r == null) return "";
+        if (r.Grade == "偏差")
+        {
+            string code = Engine.Code(r.Tag);
+            return code.Length > 0 ? "偏差 " + code : "偏差";
+        }
+        return r.Grade;
+    }
     static string StateWithMode(Row r)
     {
         string m = r.Aoe ? "AOE" : "单体";
@@ -134,7 +175,7 @@ class MainForm : Form
         txtWcl = new TextBox();
         txtWcl.BorderStyle = BorderStyle.None; txtWcl.BackColor = Theme.Panel; txtWcl.ForeColor = Theme.Dim;
         txtWcl.Font = Theme.Ui; txtWcl.Location = new Point(6, 4); txtWcl.Size = new Size(234, 18);
-        txtWcl.Text = "粘贴WCL链接";
+        txtWcl.Text = "粘贴WCL链接或报告代码";
         txtWcl.KeyPress += delegate(object s, KeyPressEventArgs ke)
         {
             if (wclPlaceholder && (!char.IsControl(ke.KeyChar) || ke.KeyChar == '\b'))
@@ -146,7 +187,7 @@ class MainForm : Form
         };
         txtWcl.TextChanged += delegate
         {
-            if (wclPlaceholder && txtWcl.Text != "粘贴WCL链接")
+            if (wclPlaceholder && txtWcl.Text != "粘贴WCL链接或报告代码")
             {
                 wclPlaceholder = false;
                 txtWcl.ForeColor = Theme.Fg;
@@ -259,6 +300,7 @@ class MainForm : Form
         split.Panel1.Controls.Add(left);
 
         gridPulls = MakeGrid();
+        gridPulls.ShowCellToolTips = false;
         gridPulls.Margin = new Padding(14, 4, 0, 4);
         gridPulls.MultiSelect = true;
         gridPulls.Columns.Add(Col("no", "场", 38, DataGridViewAutoSizeColumnMode.None, DataGridViewContentAlignment.MiddleCenter));
@@ -289,10 +331,11 @@ class MainForm : Form
         left.Controls.Add(gridPulls, 0, 0);
 
         gridSp = MakeGrid();
+        gridSp.ShowCellToolTips = false;
         gridSp.Margin = new Padding(14, 0, 0, 6);
         gridSp.ColumnHeadersHeight = 26;
         gridSp.RowTemplate.Height = 24;
-        gridSp.Columns.Add(Col("sp", "偏差明细", 142, DataGridViewAutoSizeColumnMode.None, DataGridViewContentAlignment.MiddleLeft));
+        gridSp.Columns.Add(Col("sp", "偏差分类", 142, DataGridViewAutoSizeColumnMode.None, DataGridViewContentAlignment.MiddleLeft));
         gridSp.Columns.Add(Col("n", "次数", 48, DataGridViewAutoSizeColumnMode.None, DataGridViewContentAlignment.MiddleCenter));
         gridSp.Columns.Add(Col("pct", "占比", 64, DataGridViewAutoSizeColumnMode.Fill, DataGridViewContentAlignment.MiddleCenter));
         gridSp.ScrollBars = ScrollBars.None;
@@ -363,7 +406,7 @@ class MainForm : Form
         gridTl.Columns.Add(Col("sp", "法术", 92, DataGridViewAutoSizeColumnMode.None, DataGridViewContentAlignment.MiddleCenter));
         gridTl.Columns.Add(Col("state", "状态", 380, DataGridViewAutoSizeColumnMode.Fill, DataGridViewContentAlignment.MiddleLeft));
         gridTl.Columns.Add(Col("exp", "APL 期望", 100, DataGridViewAutoSizeColumnMode.None, DataGridViewContentAlignment.MiddleLeft));
-        gridTl.Columns.Add(Col("grade", "判定", 54, DataGridViewAutoSizeColumnMode.None, DataGridViewContentAlignment.MiddleCenter));
+        gridTl.Columns.Add(Col("grade", "判定", 76, DataGridViewAutoSizeColumnMode.None, DataGridViewContentAlignment.MiddleCenter));
         gridTl.ShowCellToolTips = false;
         gridTl.CellDoubleClick += delegate(object s, DataGridViewCellEventArgs e)
         {
@@ -471,7 +514,7 @@ class MainForm : Form
                     {
                         int pick = 0;
                         for (int i = 0; i < gridTl.Rows.Count; i++)
-                            if (Convert.ToString(gridTl.Rows[i].Cells["grade"].Value) == "偏差") { pick = i; break; }
+                            if (Convert.ToString(gridTl.Rows[i].Cells["grade"].Value).StartsWith("偏差")) { pick = i; break; }
                         gridTl.ClearSelection();
                         gridTl.Rows[pick].Selected = true;
                         gridTl.FirstDisplayedScrollingRowIndex = Math.Max(0, pick - 2);
@@ -539,7 +582,7 @@ class MainForm : Form
     {
         var b = new Button();
         b.Text = text; b.Location = new Point(x, y); b.Size = new Size(w, h);
-        b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderSize = 1; b.Font = Theme.UiB; Cursor = Cursors.Hand;
+        b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderSize = 1; b.Font = Theme.UiB; b.Cursor = Cursors.Hand;
         if (primary)
         {
             b.BackColor = Theme.Acc; b.ForeColor = Color.White; b.FlatAppearance.BorderColor = Theme.Acc;
@@ -709,9 +752,9 @@ class MainForm : Form
     void FetchReport()
     {
         string url = wclPlaceholder ? "" : txtWcl.Text.Trim();
-        if (url.Length == 0 || url.IndexOf("warcraftlogs.com", StringComparison.OrdinalIgnoreCase) < 0)
+        if (url.Length == 0 || !WclInputOk(url))
         {
-            MessageBox.Show(this, "请粘贴 Warcraft Logs 报告链接（例如 https://cn.warcraftlogs.com/reports/xxxx?fight=14）", "提示");
+            MessageBox.Show(this, "请粘贴 Warcraft Logs 报告链接（例如 https://cn.warcraftlogs.com/reports/xxxx?fight=14），\n或只填报告代码（链接 /reports/ 后面那一段，例如 hwYQmZbjRXLcPCv3）。", "提示");
             return;
         }
         WclImport.LoadConfig(Path.GetDirectoryName(Application.ExecutablePath));
@@ -755,6 +798,20 @@ class MainForm : Form
             }
             if (cmbFight.Items.Count > 0) cmbFight.SelectedIndex = sel;
             if (cmbActor.Items.Count > 0) cmbActor.SelectedIndex = (an > 1 ? ai : 0);
+            // 记下这次选定的场次/角色：分析完日志后角色下拉框会被「解析出的玩家」替换，
+            // 里面就不再是 WclActor 的 id 了，再次拉取时要靠这里记住的引用来对上。
+            if (cmbFight.SelectedItem is ComboItem)
+            {
+                int fid0;
+                if (int.TryParse(((ComboItem)cmbFight.SelectedItem).Value, out fid0))
+                    foreach (WclFight f in wclRep.Fights) if (f.Id == fid0) curFight = f;
+            }
+            if (cmbActor.SelectedItem is ComboItem)
+            {
+                int aid0;
+                if (int.TryParse(((ComboItem)cmbActor.SelectedItem).Value, out aid0))
+                    foreach (WclActor a in wclRep.Actors) if (a.Id == aid0) curActor = a;
+            }
             building = false;
             SetStatus("已读取报告「" + wclRep.Title + "」：" + wclRep.Fights.Count + " 场，选择场次后点「拉取并分析」");
         }
@@ -775,7 +832,8 @@ class MainForm : Form
 
     void PullAndAnalyze()
     {
-        if (wclRep == null) { FetchReport(); if (wclRep == null) return; }
+        // 已有报告就直接用（切换场次不该每次重读报告）；只有没读到过报告时才去读一次。
+        if (wclRep == null) { FetchReport(); if (wclRep == null) { SetStatus("还没有可用的报告：请先粘贴 WCL 链接并点「读取报告」"); return; } }
         var cf = cmbFight.SelectedItem as ComboItem;
         var ca = cmbActor.SelectedItem as ComboItem;
         if (cf == null || ca == null) { MessageBox.Show(this, "请先选择场次与角色", "提示"); return; }
@@ -784,12 +842,37 @@ class MainForm : Form
         WclFight wf = null; WclActor wa = null;
         foreach (WclFight f in wclRep.Fights) if (f.Id == fid) wf = f;
         foreach (WclActor a in wclRep.Actors) if (a.Id == aid) wa = a;
-        if (wf == null || wa == null) return;
+        // 角色下拉框在分析过日志之后装的是「解析出的玩家」（Value 不是 WclActor id），
+        // 这种时候沿用上次拉取用的角色，其次退回报告里的第一个法师，避免对不上就静默什么都不做。
+        if (wa == null) wa = curActor;
+        if (wa == null) { var ms = WclImport.Mages(wclRep); if (ms.Count > 0) wa = ms[0]; }
+        if (wf == null && curFight != null && curFight.Id == fid) wf = curFight;
+        if (wf == null || wa == null)
+        {
+            // 场次/角色对不上：只有当链接框里确实换了一份报告时才重读，普通切换场次不重读
+            string wantCode = WclImport.Code(wclPlaceholder ? "" : txtWcl.Text.Trim());
+            if (wantCode.Length >= 6 && !string.Equals(wantCode, wclRep.Code, StringComparison.OrdinalIgnoreCase))
+            {
+                FetchReport();
+                if (wclRep != null)
+                {
+                    foreach (WclFight f in wclRep.Fights) { if (f.Id == fid) wf = f; }
+                    foreach (WclActor a in wclRep.Actors) if (a.Id == aid) wa = a;
+                }
+            }
+            if (wf == null || wa == null)
+            {
+                SetStatus("没有找到对应的场次或角色：请重新「读取报告」后在下方下拉框里再选一次");
+                MessageBox.Show(this, "当前下拉框里的场次/角色不属于已读取的报告，请重新点「读取报告」后再选。", "无法拉取",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+        }
         try
         {
             Cursor = Cursors.WaitCursor;
             Directory.CreateDirectory(Program.CacheDir);
-            string cache = Path.Combine(Program.CacheDir, wclRep.Code + "_f" + fid + "_a" + aid + WclImport.CacheTag + ".txt");
+            string cache = Path.Combine(Program.CacheDir, wclRep.Code + "_f" + wf.Id + "_a" + wa.Id + WclImport.CacheTag + ".txt");
             if (!File.Exists(cache))
             {
                 SetStatus("正在从 WCL 拉取 " + wf.Name + " ...");
@@ -965,8 +1048,6 @@ class MainForm : Form
             foreach (DataGridViewCell cell in row.Cells)
             {
                 cell.Style.Alignment = DataGridViewContentAlignment.MiddleCenter;
-                cell.ToolTipText = rs.PullName + " · " + Ids.SpecLabel(rs.Spec) + " · " + (rs.Aoe ? "AOE" : "单体")
-                    + " · 一致 " + ok + " / 偏差 " + dev + " / 边界 " + bd;
             }
         }
         if (gridPulls.Rows.Count > 0)
@@ -1033,9 +1114,6 @@ class MainForm : Form
                     int dec = ok + dev;
                     gridPulls.Rows[i].Cells["dec"].Value = dec.ToString();
                     gridPulls.Rows[i].Cells["rate"].Value = dec > 0 ? (100.0 * ok / dec).ToString("0.00", CultureInfo.InvariantCulture) + "%" : "—";
-                    foreach (DataGridViewCell cell in gridPulls.Rows[i].Cells)
-                        cell.ToolTipText = rs.PullName + " · " + Ids.SpecLabel(rs.Spec) + " · " + (rs.Aoe ? "AOE" : "单体")
-                            + " · 一致 " + ok + " / 偏差 " + dev + " / 边界 " + bd;
                 }
             }
         }
@@ -1099,7 +1177,7 @@ class MainForm : Form
                 if (r.Grade != "偏差") continue;
                 if (IsIgnoredRow(r)) continue;
                 if (!filterAll && !spellSel.Contains(r.Sp)) continue;
-                string key = r.Sp + "\u0001" + r.Exp + "\u0001" + r.AplLine;
+                string key = CatLabel(r);
                 List<Row> lst;
                 if (!devGrp.TryGetValue(key, out lst)) { lst = new List<Row>(); devGrp[key] = lst; }
                 lst.Add(r);
@@ -1114,14 +1192,10 @@ class MainForm : Form
         });
         foreach (var kv in devList)
         {
-            Row first = kv.Value[0];
-            string nm = Ids.Name(first.Sp);
-            if (first.Exp != first.Sp) nm += "→" + Ids.Name(first.Exp);
-            nm += " L" + first.AplLine;
+            string nm = kv.Key;     // 形如 "D3 火冲无热力迸发"（与奥法验证器一致：分类行自带标号）
             double share = totDec > 0 ? 100.0 * kv.Value.Count / totDec : 0;
             int ri = gridSp.Rows.Add(nm, kv.Value.Count.ToString(), share.ToString("0.0", CultureInfo.InvariantCulture) + "%");
             gridSp.Rows[ri].Tag = kv.Value;
-            gridSp.Rows[ri].Cells[0].ToolTipText = first.Why;
             gridSp.Rows[ri].Cells[1].Style.ForeColor = Theme.Bad;
             gridSp.Rows[ri].Cells[2].Style.ForeColor = Theme.Dim;
         }
@@ -1144,7 +1218,7 @@ class MainForm : Form
                     Ids.Name(r.Sp),
                     StateWithMode(r),
                     Ids.Name(r.Exp),
-                    seqOnly ? "—" : (ignored ? "忽略" : r.Grade));
+                    seqOnly ? "—" : (ignored ? "忽略" : GradeTxt(r)));
                 DataGridViewRow gr = gridTl.Rows[ri];
                 gr.Tag = r;
                                 if (seqOnly) continue;
@@ -1264,6 +1338,16 @@ class MainForm : Form
         get { return Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "wcl_history.txt"); }
     }
 
+    // 输入可以是完整链接，也可以只有报告代码（/reports/ 后面那一段）
+    static bool WclInputOk(string s)
+    {
+        s = (s ?? "").Trim();
+        if (s.Length == 0) return false;
+        if (s.IndexOf("warcraftlogs.com", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        if (s.IndexOf(' ') >= 0 || s.IndexOf('/') >= 0 || s.IndexOf('?') >= 0 || s.IndexOf('#') >= 0) return false;
+        return System.Text.RegularExpressions.Regex.IsMatch(s, @"^[A-Za-z0-9]{6,32}$");
+    }
+
     static string NormWclLink(string s)
     {
         s = (s ?? "").Trim();
@@ -1275,6 +1359,8 @@ class MainForm : Form
             if (q >= 0) code = code.Substring(0, q);
             if (code != "") return "https://www.warcraftlogs.com/reports/" + code;
         }
+        // 只填了报告代码：统一成完整链接，历史记录与去重口径保持一致
+        if (WclInputOk(s)) return "https://www.warcraftlogs.com/reports/" + s;
         return s;
     }
 
@@ -1358,7 +1444,7 @@ class MainForm : Form
                 SaveWclHistory();
                 wclPlaceholder = true;
                 txtWcl.ForeColor = Theme.Dim;
-                txtWcl.Text = "粘贴WCL链接";
+                txtWcl.Text = "粘贴WCL链接或报告代码";
                 SetStatus("已删除这条链接的历史记录（剩 " + wclHist.Count + " 条）");
             };
             menu.Items.Add(del);
@@ -1378,7 +1464,7 @@ class MainForm : Form
         for (int k = 0; k < gridTl.Rows.Count; k++)
         {
             int i = (start + k) % gridTl.Rows.Count;
-            if (Convert.ToString(gridTl.Rows[i].Cells["grade"].Value) == grade)
+            if (Convert.ToString(gridTl.Rows[i].Cells["grade"].Value).StartsWith(grade))
             {
                 gridTl.ClearSelection();
                 gridTl.Rows[i].Selected = true;
@@ -1394,7 +1480,8 @@ class MainForm : Form
     {
         if (r == null) return;
         var sb = new StringBuilder();
-        sb.AppendLine("【" + r.Grade + "】  " + r.InPull.ToString("0.0", CultureInfo.InvariantCulture) + "s   实际：" + Ids.Label(r.Sp));
+        sb.AppendLine("【" + GradeTxt(r) + "】  " + r.InPull.ToString("0.0", CultureInfo.InvariantCulture) + "s   实际：" + Ids.Label(r.Sp));
+        if (!string.IsNullOrEmpty(r.Tag)) sb.AppendLine("偏差分类：" + r.Tag);
         sb.AppendLine("APL 期望：" + Ids.Label(r.Exp));
         sb.AppendLine("当前模式：" + (r.Aoe ? "AOE" : "单体") + "（按 点燃/流星/烈焰风暴/临界爆发符文 命中目标数自动判断）");
         sb.AppendLine("APL 行号：L" + r.AplLine);
@@ -1487,11 +1574,12 @@ class MainForm : Form
     void EnsureSpellPop()
     {
         if (spellPop != null) return;
-        spellPop = new Form
+        if (popFilter == null) { popFilter = new PopupDismissFilter(this); Application.AddMessageFilter(popFilter); }
+        // 浮层做成主窗体内部的面板（不是独立窗口）：既不会抢焦点，也不会在点第二次时“切到别的窗口”
+        spellPop = new PopupPanel
         {
-            FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false,
-            StartPosition = FormStartPosition.Manual, BackColor = Theme.Panel,
-            Font = Theme.Ui, Size = new Size(cmbSpell.Width, 240), Padding = new Padding(1)
+            BackColor = Theme.Panel, BorderStyle = BorderStyle.FixedSingle,
+            Font = Theme.Ui, Size = new Size(cmbSpell.Width, 240), Padding = new Padding(1), Visible = false
         };
         spellList = new CheckedListBox
         {
@@ -1505,14 +1593,10 @@ class MainForm : Form
             int idx = e.Index;
             BeginInvoke(new Action(delegate { ApplySpellChecks(idx); }));
         };
+        spellList.KeyDown += delegate(object s, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) HideSpellPop(); };
         spellPop.Controls.Add(spellList);
-        spellPop.Deactivate += delegate
-        {
-            if ((DateTime.Now - spellPopShown).TotalMilliseconds < 220) return;
-            HideSpellPop();
-        };
-        spellPop.KeyPreview = true;
-        spellPop.KeyDown += delegate(object s, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) HideSpellPop(); };
+        Controls.Add(spellPop);
+        spellPop.BringToFront();
     }
 
     void ApplySpellChecks(int changed)
@@ -1553,11 +1637,11 @@ class MainForm : Form
         SyncSpellList();
         int h = 25 * spellList.Items.Count + 8;
         spellPop.Size = new Size(cmbSpell.Width, h);
-        spellPop.Location = cmbSpell.PointToScreen(new Point(0, cmbSpell.Height + 2));
+        Point sc = cmbSpell.PointToScreen(new Point(0, cmbSpell.Height + 2));
+        spellPop.Location = PointToClient(sc);
         spellPopShown = DateTime.Now;
-        spellPop.Show(this);
-        spellPop.Activate();
-        spellList.Focus();
+        spellPop.Visible = true;
+        spellPop.BringToFront();
     }
 
     void HideSpellPop()
@@ -1701,4 +1785,9 @@ class SpellCombo : ComboBox
         if (m.Msg == 0x0202 || m.Msg == 0x0203) return;
         base.WndProc(ref m);
     }
+}
+
+// 主窗体内用的浮层面板：只是长得像下拉列表，不是独立窗口，不抢焦点也不进 Alt-Tab
+class PopupPanel : Panel
+{
 }

@@ -121,6 +121,25 @@ static class Ids
         {"totm", "大法师之触"}, {"surge", "奥术涌动"}, {"bloodfury", "血性狂怒"},
         {"trinket", "饰品"}, {"evocation", "唤醒"}};
 
+    // 详情窗里「中文 English」用的英文名（wowhead 官方英文，APL 里保持 simc 拼写）
+    public static readonly Dictionary<string, string> En = new Dictionary<string, string> {
+        {"missiles", "Arcane Missiles"}, {"barrage", "Arcane Barrage"}, {"blast", "Arcane Blast"},
+        {"prismatic", "Prismatic Bolt"}, {"explosion", "Arcane Explosion"}, {"pulse", "Arcane Pulse"},
+        {"orb", "Arcane Orb"}, {"totm", "Touch of the Magi"}, {"surge", "Arcane Surge"},
+        {"bloodfury", "Blood Fury"}, {"trinket", "Trinket"}, {"evocation", "Evocation"}};
+
+    // 详情窗用的「中文 English」标签
+    public static string Lab(string sp)
+    {
+        if (string.IsNullOrEmpty(sp)) return "";
+        string en;
+        En.TryGetValue(sp, out en);
+        string cn;
+        Cn.TryGetValue(sp, out cn);
+        if (cn == null && en == null) return sp;
+        return (cn ?? sp) + (en == null ? "" : " " + en);
+    }
+
     public static readonly HashSet<int> Core = new HashSet<int> {Missiles, Barrage, Blast, Prismatic};
     public static readonly HashSet<string> GcdSp = new HashSet<string> {
         "missiles", "prismatic", "barrage", "blast", "explosion", "pulse", "orb", "surge"};
@@ -252,6 +271,7 @@ class Row
     public int AplLine;      // 期望对应的 APL 行号（36/37/38/39/40/41/42）
     public bool ShowCharge;  // S3-12.30：疾咒单体弹幕这一行在状态列显示奥术充能
     public double? ProcAge, SurgeAge, OmAge;
+    public double? SurgeRem;   // 涌动还剩多少秒（按日志里下一条 365362 REMOVED 算；详情窗用）
     public bool Om;          // S3：判定时是否带过载飞弹（Overpowered Missiles，1277009，统一 0.75 s 判断窗口）
     public bool OmNow;       // 判定时点的实时过载飞弹状态（状态列展示用）
     public double? OmNowAge;
@@ -2082,6 +2102,7 @@ static class Engine
             else if (c.Sp == "blast" && c.Charge >= 0)
                 c.ChargeAfter = Math.Min(4, c.Charge + 1);
             c.Proc = st.Proc; c.ProcAge = st.ProcAge; c.SurgeAge = st.SurgeAge;
+            if (st.SurgeEnd.HasValue) c.SurgeRem = (st.SurgeEnd.Value - st.T).TotalSeconds;
             c.Om = st.Om; c.OmAge = st.OmAge;
             c.OmNow = st.OmNow; c.OmNowAge = st.OmNowAge;
             c.TotmReady = totmReady; c.Prev = prev;

@@ -3839,54 +3839,76 @@ gridTl.ColumnHeadersDefaultCellStyle.BackColor = Theme.HeadBg;
             return;
         }
         var sb = new StringBuilder();
-        // v32：详情页只给结果，不再逐条附解释（括号里的口径说明、飞弹扣层那一段都去掉）
-        sb.AppendLine("场次：第 " + (r.Pi + 1) + " 场 · 本场内 "
-            + (r.T - pulls[r.Pi].Start).TotalSeconds.ToString("F1") + " 秒 · "
-            + r.T.ToString("HH:mm:ss"));
-        sb.AppendLine("实际施法：" + r.Name);
-        sb.AppendLine("APL 期望：" + (r.Exp == "border" ? "边界"
-            : (Ids.DecSp.Contains(r.Exp ?? "") ? Ids.Cn[r.Exp] : "不参与判定")));
+        // v114：参照火法验证器，双击时间轴改成「判定详情」：先给结论，再给 APL 依据，再给判定时点的逐项状态，最后给原因
         string verdict;
         if (Verdict.Ignored(r, ignoreSet)) verdict = "已忽略";
-        else if (!string.IsNullOrEmpty(r.Tag)) verdict = "偏差 · " + r.Tag;
+        else if (!string.IsNullOrEmpty(r.Tag)) verdict = "偏差";
         else if (r.Exp == "border") verdict = "边界";
         else if (r.Exp == null) verdict = "不参与判定";
         else verdict = "一致";
-        sb.AppendLine("判定：" + verdict);
+        sb.AppendLine("【" + verdict + "】  " + (r.T - pulls[r.Pi].Start).TotalSeconds.ToString("F1")
+            + "s   实际：" + Ids.Lab(r.Sp));
+        if (!string.IsNullOrEmpty(r.Tag)) sb.AppendLine("偏差分类：" + r.Tag);
+        sb.AppendLine("APL 期望：" + (r.Exp == "border" ? "边界（±40 ms 窗口两端不一致）"
+            : (Ids.DecSp.Contains(r.Exp ?? "") ? Ids.Lab(r.Exp) : "不参与判定")));
+        sb.AppendLine("当前模式：" + (r.Aoe ? "AOE" : "单体")
+            + "（按 弹幕/宝珠/涌动/脉冲/棱彩飞弹 命中目标数自动判断"
+            + (cfg.Spec == "spellslinger" ? "；疾咒：2 目标档 22 层 / 多目标档 " + cfg.SpAoeBarMin + " 层）" : "）"));
         if (r.AplLine > 0)
         {
-            sb.AppendLine("APL 对应行：L" + r.AplLine);
-            sb.AppendLine("　" + cfg.Line(r.AplLine));
+            sb.AppendLine("APL 行号：L" + r.AplLine);
+            sb.AppendLine("APL 原文：");
+            sb.AppendLine("  " + cfg.Line(r.AplLine));
         }
         sb.AppendLine();
-        // v98：奥术齐射统一成「按下 X 层（判定按 Y 层）」——以前只在两者不同时才补括号，看起来像两种写法
+        sb.AppendLine("判定状态（施法起点 " + r.Start.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture)
+            + "，判定时点 = 起点前 40 ms）：");
+        sb.AppendLine("  " + Engine.StateStr(r));
+        // v98：奥术齐射统一成「按下 X 层（判定按 Y 层）」
         int sj = r.SalvoJudge >= 0 ? r.SalvoJudge : r.Salvo;
-        sb.AppendLine("奥术齐射：按下 " + r.Salvo + " 层（判定按 " + sj + " 层）");
-        sb.AppendLine("节能施法：判定 " + r.Clear + " / 实时 " + r.ClearNow
+        sb.AppendLine("  奥术齐射：" + (sj == r.Salvo ? "按下 " + r.Salvo + " 层"
+            : "按下 " + r.Salvo + " 层（判定按 " + sj + " 层）")
+            + (r.SalvoAfter >= 0 ? "，打完后 " + r.SalvoAfter + " 层" : ""));
+        sb.AppendLine("  节能施法：判定 " + r.Clear + " / 实时 " + r.ClearNow
             + (r.ClearAfter >= 0 ? " / 打完后 " + r.ClearAfter : ""));
-        sb.AppendLine("奥术之魂：" + (r.Soul ? "在线" : "无"));
-        sb.AppendLine("棱彩飞弹：" + (r.Proc
-            ? "在线 · " + (r.ProcAge.HasValue ? r.ProcAge.Value.ToString("F1") + "s" : "—")
+        sb.AppendLine("  棱彩飞弹 Prismatic Bolt：" + (r.Proc
+            ? "有（已持续 " + (r.ProcAge.HasValue ? r.ProcAge.Value.ToString("F1") + "s" : "—") + "）"
+            : "无")
+            + (r.MaskedProc ? "（本发自己触发的 proc 已挡掉）" : ""));
+        sb.AppendLine("  奥术涌动 Arcane Surge：" + (r.SurgeAge.HasValue
+            ? "已持续 " + r.SurgeAge.Value.ToString("F1") + "s"
+                + (r.SurgeRem.HasValue ? "，剩余 " + r.SurgeRem.Value.ToString("F1") + "s" : "")
             : "无"));
-        sb.AppendLine("奥术涌动：" + (r.SurgeAge.HasValue ? "已持续 " + r.SurgeAge.Value.ToString("F1") + "s" : "无"));
-        sb.AppendLine("过载飞弹：判定 " + (r.Om ? "在线 · " + (r.OmAge.HasValue ? r.OmAge.Value.ToString("F1") + "s" : "—") : "无")
-            + " / 实时 " + (r.OmNow ? "在线 · " + (r.OmNowAge.HasValue ? r.OmNowAge.Value.ToString("F1") + "s" : "—") : "无"));
-        sb.AppendLine("大法师之触：CD " + (r.TotmReady ? "已好" : "未好"));
-        sb.AppendLine("上一技能：" + (r.Prev == null ? "无" : (Ids.Cn.ContainsKey(r.Prev) ? Ids.Cn[r.Prev] : r.Prev)));
-        sb.AppendLine("AOE 模式：" + (r.Aoe ? "AOE" : "单体"));
+        sb.AppendLine("  过载飞弹 Overpowered Missiles：判定 " + (r.Om
+            ? "有（已持续 " + (r.OmAge.HasValue ? r.OmAge.Value.ToString("F1") + "s" : "—") + "）" : "无")
+            + " / 实时 " + (r.OmNow
+            ? "有（已持续 " + (r.OmNowAge.HasValue ? r.OmNowAge.Value.ToString("F1") + "s" : "—") + "）" : "无"));
+        sb.AppendLine("  奥术之魂 Arcane Soul：" + (r.Soul ? "有" : "无"));
+        if (r.Charge >= 0)
+            sb.AppendLine("  奥术充能 Arcane Charge：" + r.Charge + " 层"
+                + (r.ChargeAfter >= 0 ? " → 打完后 " + r.ChargeAfter + " 层" : ""));
+        sb.AppendLine("  上一发被检查法术：" + (r.Prev == null ? "无" : Ids.Lab(r.Prev)));
+        sb.AppendLine();
+        sb.AppendLine("原因说明：");
+        sb.AppendLine("  " + DetailWhy(r));
+        sb.AppendLine();
+        sb.AppendLine("施法成功时间：" + r.T.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture)
+            + "（施法起点 " + r.Start.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture) + "）");
+        if (r.CdDelay.HasValue)
+            sb.AppendLine("冷却延迟：" + r.CdDelay.Value.ToString("F2") + "s（距上次施放 + CD 的偏差）");
 
         var f = new SkyForm
         {
-            Text = "施法详情 · 第 " + (r.Pi + 1) + " 场 "
+            Text = "判定详情 · 第 " + (r.Pi + 1) + " 场 " + Ids.Lab(r.Sp) + " "
                 + (r.T - pulls[r.Pi].Start).TotalSeconds.ToString("F1") + "s",
-            ClientSize = new Size(460, 340),
+            ClientSize = new Size(560, 520),
             StartPosition = FormStartPosition.CenterParent, Font = Theme.Ui
         };
         var box = new TextBox
         {
-            Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill,
+            Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = true, Dock = DockStyle.Fill,
             BackColor = Theme.Panel, ForeColor = Theme.Fg, Font = Theme.Mono, BorderStyle = BorderStyle.None,
-            Text = sb.ToString()
+            Text = sb.ToString().Replace("\r\n", "\n").Replace("\n", "\r\n")
         };
         var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10), BackColor = Color.Transparent };
         host.Controls.Add(box);
@@ -3916,6 +3938,166 @@ gridTl.ColumnHeadersDefaultCellStyle.BackColor = Theme.HeadBg;
             return;
         }
         f.ShowDialog(this);
+    }
+
+    // v115：判定详情里的「原因说明」——按这一行 APL 原文的关键词认出是哪一条，再把判定时点的实际值代进去
+    string CondDesc(Row r)
+    {
+        int ln = r.AplLine;
+        string txt = ln > 0 ? (cfg.Line(ln) ?? "") : "";
+        if (txt == "") return "";
+        bool sp = cfg.Spec == "spellslinger";
+        int tg = Math.Max(1, r.Hits);
+        int sj = r.SalvoJudge >= 0 ? r.SalvoJudge : r.Salvo;
+        string surge = !r.SurgeAge.HasValue ? "涌动已断"
+            : (r.SurgeRem.HasValue
+                ? "涌动剩余 " + r.SurgeRem.Value.ToString("0.0", CultureInfo.InvariantCulture) + "s"
+                : "涌动已持续 " + r.SurgeAge.Value.ToString("0.0", CultureInfo.InvariantCulture) + "s");
+        string prevCn = r.Prev == null ? "无" : Ids.Lab(r.Prev);
+        var list = new List<string>();
+        bool Has(string s) { return txt.IndexOf(s, StringComparison.OrdinalIgnoreCase) >= 0; }
+
+        if (Has("fight_remains"))
+        {
+            list.Add("战斗只剩不到 2 个 GCD（fight_remains<gcd.max*2）");
+            list.Add("奥术充能 " + r.Charge + " 层（要求 =4）");
+        }
+        else if (sp && Has("arcane_pulse")) { /* 疾咒无脉冲行 */ }
+        else if (Has("buff.arcane_soul.up"))
+            list.Add("奥术之魂在身上（buff.arcane_soul.up）");
+        else if (Has("arcane_pulse"))
+        {
+            list.Add("目标数 " + tg + " 个 ≥ aoe_count " + cfg.AoeThreshold + "（active_enemies>=variable.aoe_count）");
+            list.Add("没有过载飞弹（buff.overpowered_missiles.down）");
+            list.Add("齐射 " + sj + " 层 < 25（buff.arcane_salvo.react<25）");
+            list.Add("没有奥术之魂（buff.arcane_soul.down）");
+        }
+        else if (Has("prismatic_bolt"))
+        {
+            if (!Has("if="))
+                list.Add("前面的条件都不满足、身上有棱彩 proc 时补一发棱彩飞弹");
+            else if (sp)
+            {
+                list.Add("(prev_gcd.1.arcane_missiles|prev_gcd.1.arcane_orb)&buff.arcane_surge.down —— 上一发是 "
+                    + prevCn + "、" + surge);
+                list.Add("或 buff.arcane_surge.remains>action.arcane_surge.cast_time —— 涌动期内无条件先打棱彩飞弹");
+                list.Add("且棱彩飞弹可用（proc 在身上）");
+            }
+            else
+            {
+                list.Add("prev_gcd.1.arcane_missiles|buff.arcane_salvo.react=30|prev_gcd.1.arcane_surge —— 上一发是 "
+                    + prevCn + "、齐射 " + sj + " 层");
+                list.Add("且棱彩飞弹可用（proc 在身上）");
+            }
+        }
+        else if (Has("cooldown.touch_of_the_magi.ready"))
+        {
+            list.Add("齐射 " + sj + " 层 > 8（buff.arcane_salvo.react>8）");
+            list.Add("大法师之触已好（cooldown.touch_of_the_magi.ready）");
+        }
+        else if (Has("buff.overpowered_missiles.up"))
+        {
+            list.Add("目标数 " + tg + " 个 ≥ aoe_count " + cfg.AoeThreshold + "（active_enemies>=variable.aoe_count）");
+            list.Add("过载飞弹在身上（buff.overpowered_missiles.up）");
+            if (sp)
+                list.Add("上一发是 " + prevCn + "（prev_gcd.1.prismatic_bolt|arcane_orb）");
+            else
+                list.Add("上一发是 " + prevCn + "（prev_gcd.1.prismatic_bolt|arcane_pulse|arcane_blast）");
+            if (!sp) list.Insert(0, "奥术涌动：" + (!r.SurgeAge.HasValue ? "无"
+                : (r.SurgeRem.HasValue ? "剩余 " + r.SurgeRem.Value.ToString("0.0", CultureInfo.InvariantCulture) + "s > 2s" : "在线"))
+                + "（buff.arcane_surge.remains>2|buff.arcane_surge.down）");
+        }
+        else if (Has("buff.arcane_charge.stack>1"))
+        {
+            list.Add("奥术充能 " + r.Charge + " 层 > 1（buff.arcane_charge.stack>1）");
+            list.Add("单体：目标数 " + tg + " 个 < aoe_count " + cfg.AoeThreshold + "（active_enemies<variable.aoe_count）");
+            list.Add("齐射 " + sj + " 层 ≥ 24（buff.arcane_salvo.react>=24）");
+        }
+        else if (Has("active_enemies=2"))
+            list.Add("双目标时齐射 ≥22，或目标数 >" + cfg.AoeThreshold + " 时齐射 ≥" + cfg.SpAoeBarMin
+                + " —— 实战 " + tg + " 个目标、齐射 " + sj + " 层（active_enemies=2 / active_enemies>variable.aoe_count）");
+        else if (Has("salvo.react>=29"))
+        {
+            list.Add("奥术涌动：" + (!r.SurgeAge.HasValue ? "无"
+                    : (r.SurgeRem.HasValue ? "剩余 " + r.SurgeRem.Value.ToString("0.0", CultureInfo.InvariantCulture) + "s > 2s" : "在线"))
+                + "（buff.arcane_surge.remains>2|buff.arcane_surge.down）");
+            list.Add("单体：目标数 " + tg + " 个 < aoe_count " + cfg.AoeThreshold + "（active_enemies<variable.aoe_count）");
+            list.Add("齐射 " + sj + " 层 ≥ 29（buff.arcane_salvo.react>=29）");
+        }
+        else if (Has("salvo.react>=22"))
+        {
+            list.Add("目标数 " + tg + " 个 ≥ aoe_count " + cfg.AoeThreshold + "（active_enemies>=variable.aoe_count）");
+            list.Add("齐射 " + sj + " 层 ≥ " + cfg.AoeBarrageMin + "（buff.arcane_salvo.react>=" + cfg.AoeBarrageMin + "）");
+        }
+        else if (Has("salvo.react>=20"))
+        {
+            list.Add("单体：目标数 " + tg + " 个（active_enemies<variable.aoe_count）");
+            list.Add("齐射 " + sj + " 层 ≥ " + cfg.BlastMin + "（buff.arcane_salvo.react>=" + cfg.BlastMin + "）");
+        }
+        else if (Has("arcane_missiles"))
+        {
+            if (sp)
+            {
+                list.Add("节能施法 " + r.Clear + " 层（buff.clearcasting.react）");
+                list.Add("齐射 " + sj + " 层 < 20（buff.arcane_salvo.react<20）");
+                list.Add("没有过载飞弹，或齐射 " + sj + " 层 < 18 —— 实战" + (r.Om ? "有过载" : "没有过载") + "、齐射 " + sj + " 层");
+            }
+            else
+                list.Add("节能施法 " + r.Clear + " 层（buff.clearcasting.react），chain=1 连续引导");
+        }
+        else if (Has("arcane_orb"))
+        {
+            if (sp && Has("stack<4"))
+                list.Add("奥术充能 " + r.Charge + " 层 < 4（buff.arcane_charge.stack<4）");
+            else if (sp)
+                list.Add("active_enemies>=variable.aoe_count（实战 " + tg + " 个目标）或 (prev_gcd.1.arcane_missiles&buff.arcane_salvo.react>=15)（上一发 "
+                    + prevCn + "、齐射 " + sj + " 层）");
+            else
+            {
+                list.Add("奥术充能 " + r.Charge + " 层 < 3（buff.arcane_charge.stack<3）");
+                list.Add("或 active_enemies>=8 —— 实战 " + tg + " 个目标");
+            }
+        }
+        else if (Has("arcane_blast") || Has("arcane_barrage"))
+            list.Add("兜底行：前面所有行都不满足");
+
+        if (list.Count == 0) return "";
+        var sbb = new StringBuilder();
+        sbb.Append("APL L" + ln + " 成立的条件：");
+        for (int i = 0; i < list.Count; i++)
+            sbb.Append("\n    " + (list.Count > 1 ? "· " : "") + list[i]);
+        return sbb.ToString();
+    }
+    string DetailWhy(Row r)
+    {
+        string why = (r.Why ?? "").Trim();
+        string tail = "";
+        bool isDev = !string.IsNullOrEmpty(r.Tag) && !Verdict.Ignored(r, ignoreSet);
+        if (Verdict.Ignored(r, ignoreSet))
+            tail = "这一类偏差已在「偏差分类」里被忽略：仍显示在这里，但不计入一致率。";
+        else if (isDev)
+        {
+            string code = r.Tag.Length >= 2 ? r.Tag.Substring(0, 2) : r.Tag;
+            string desc = r.Tag.Length > code.Length ? r.Tag.Substring(code.Length).Trim() : r.Tag;
+            tail = desc + "（" + code + "）。";
+            string cond = CondDesc(r);
+            if (cond != "")
+                tail += "\n  " + cond
+                    + "\n  " + (r.AplLine > 0 ? "按 L" + r.AplLine + " 的判定" : "按 APL 的判定")
+                    + "应打 " + Ids.Lab(r.Exp) + "，实际打的是 " + Ids.Lab(r.Sp) + "。";
+        }
+        else if (r.Exp == "border")
+            tail = "判定时点前后 40 ms 两端读到的状态不同、能推出两个期望，按「边界」处理，不计偏差也不计一致。";
+        else if (r.Exp == null)
+            tail = "这一发不在判定范围内（起手/收尾/CD 或读条未完成等），只作展示。";
+        else
+        {
+            tail = "与 APL L" + r.AplLine + " 的期望一致（" + Ids.Lab(r.Exp) + "）。";
+            string cond = CondDesc(r);
+            if (cond != "") tail += "\n  " + cond;
+        }
+        if (why != "") return tail + (tail == "" ? "" : "\n  ") + why;
+        return tail;
     }
 
     // v110：死亡行的详情窗（同一套外观，只给时间与后果）

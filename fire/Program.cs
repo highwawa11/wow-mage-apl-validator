@@ -138,6 +138,7 @@ class Row
 {
     public int Pi;
     public string Sp, Name, Exp, Grade, Why, Prev, LineText, BorderAlt;
+    public string Tag;      // 偏差分类标号，形如 "D3 无热力迸发仍打火焰冲击"（与奥法验证器一致）
     public DateTime T, Start;
     public long Seq;
     public bool Aoe, IsBoundary, IsDeviation;
@@ -159,6 +160,8 @@ class Cfg
     public bool Aoe;
     public string Src = "内置 12.2火v1.simc";
     public string AplText = "";
+    public bool HasScorch = true;      // 灼烧 Scorch 天赋是否已点（按整份日志是否有灼烧施法推断）
+    public string TalentNote = "";     // 天赋推断说明，写进报告口径
 }
 
 class Res

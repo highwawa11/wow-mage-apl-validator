@@ -119,6 +119,22 @@ static class Ids
         {"orb", "寒冰宝珠"}, {"blizzard", "暴风雪"}, {"ray", "冰霜射线"}, {"lance", "冰枪术"},
         {"flurry", "冰风暴"}, {"comet", "彗星风暴"} };
 
+    public static readonly Dictionary<string, string> En = new Dictionary<string, string> {
+        {"frostbolt", "Frostbolt"}, {"frostfire", "Frostfire Bolt"}, {"glacial", "Glacial Spike"},
+        {"orb", "Frozen Orb"}, {"blizzard", "Blizzard"}, {"ray", "Ray of Frost"}, {"lance", "Ice Lance"},
+        {"flurry", "Flurry"}, {"comet", "Comet Storm"} };
+
+    // 参照奥法验证器：法术名统一成「中文 English」
+    public static string Lab(string sp)
+    {
+        if (string.IsNullOrEmpty(sp)) return "";
+        string en, cn;
+        En.TryGetValue(sp, out en);
+        Cn.TryGetValue(sp, out cn);
+        if (cn == null && en == null) return sp;
+        return (cn == null ? sp : cn) + (en == null ? "" : " " + en);
+    }
+
     // 自动识别：霜火 = 霜火箭 431044 / 霜火赋能 431177；疾咒 = 寒冰箭 116 / 裂片风暴 1247908 / 冰霜裂片 443722
     public static readonly HashSet<int> Core = new HashSet<int> { 431044, 116, 443722, 1247908, 431177 };
     public static readonly HashSet<string> DecSp = new HashSet<string> {
