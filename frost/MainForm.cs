@@ -3259,6 +3259,7 @@ gridTl.ColumnHeadersDefaultCellStyle.BackColor = Theme.HeadBg;
         foreach (var r in rows)
         {
             if (string.IsNullOrEmpty(r.Tag)) continue;
+            if (r.Grade == "border" || CatCode(r.Tag) == "B1") continue;   // v114：偏差分类不列出「边界」
             if (Verdict.RowSet.Count > 0 && Verdict.RowSet.Contains(Verdict.RowKey(r))) continue;  // v45：单行忽略的不再计数
             int n; cnt.TryGetValue(r.Tag, out n); cnt[r.Tag] = n + 1;
         }

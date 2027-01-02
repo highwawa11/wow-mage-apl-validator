@@ -225,7 +225,7 @@ class Cfg
     public bool HasHandOfFrost4 = false; // 最终 Apex 天赋：寒冰之手等级 4（Hand of Frost），点出后高优先级射线行条件 !talent.hand_of_frost_4 为假
     public bool F_RayNoHof4 = true;      // APL 霜火第一行射线带 if=!talent.hand_of_frost_4
     public double RayCdrPerStack = 0.10; // 冻结天赋下，冰枪术每粉碎 1 层冻结使射线 CD -0.1s
-    public double FlurryRecharge = 30.0; // 冰风暴 2 层充能，未急速时基础 30 秒；充能速度受面板急速与临时急速增益影响
+    public double FlurryRecharge = 30.0; // 冰风暴 2 层充能，未急速时基础 30 秒（SimC 44614: charges 2 / charge_cooldown 30000ms）；充能速度受面板急速与临时急速增益影响
     public double HastePct = 0.0;        // 面板急速百分比（0.355 表示 35.5%，WCL hasteSpell 按 32 等级=1% 换算）
     public double LanceStacksBaseSS = 6.0;  // 疾咒普通形态：冰枪消耗冻结层数上限
     public double LanceStacksTVSS = 12.0;   // 疾咒热能真空：冰枪消耗冻结层数上限
@@ -1548,17 +1548,17 @@ static class Engine
         if (r == null) return "";
         if (r.Sp == "death") return "阵亡";
         var parts = new List<string>();
-        if (r.GS > 0) parts.Add("冰川尖刺✓");
+        if (r.GS > 0) parts.Add("冰川尖刺");
         if (r.Frz > 0 || (r.FrzAfter >= 0 && r.FrzAfter != r.Frz))
             parts.Add((r.FrzAfter >= 0 && r.FrzAfter != r.Frz)
                 ? "冻结" + r.Frz + "→" + r.FrzAfter
                 : "冻结" + r.Frz);
-        if (r.BF > 0) parts.Add("冰冷智慧✓");
+        if (r.BF > 0) parts.Add("冰冷智慧");
         if (r.FoF > 0) parts.Add("寒冰指" + r.FoF);
-        if (r.TV > 0) parts.Add("热能真空✓");
-        if (r.Comet > 0) parts.Add("彗星✓");
-        if (r.FFE > 0) parts.Add("霜火赋能✓");
-        if (r.FreezingRain > 0) parts.Add("冻雨✓");
+        if (r.TV > 0) parts.Add("热能真空");
+        if (r.Comet > 0) parts.Add("彗星");
+        if (r.FFE > 0) parts.Add("霜火赋能");
+        if (r.FreezingRain > 0) parts.Add("冻雨");
         parts.Add(r.Aoe ? "AOE" : "单体");
         return string.Join(" · ", parts.ToArray());
     }

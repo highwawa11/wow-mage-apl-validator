@@ -212,6 +212,7 @@ class State
     public double? OmNowAge;
     public DateTime? SurgeT, ProcT, OmT;
     public double? SurgeAge, ProcAge, OmAge;
+    public DateTime? SurgeEnd;   // v12：涌动的实际结束时刻（下一条 365362 REMOVED）；判「还剩 >2 s」用它而不是固定时长
     public int Charge = -1;  // v94：判定时点的奥术充能层数（-1=这份日志里没有 powerType 16 资源事件）
     public bool PulseReady = true;   // 奥术脉冲 CD（10 s）是否已好：CD 中 L108 的 arcane_pulse 不可用，跳过
 }
@@ -283,7 +284,7 @@ class Cfg
     // v30：L40 是「涌动后段允许溢出飞弹」那条 —— 涌动已持续超过 SurgeDumpMin（15.4 s）之后，弹幕门已关，
     // 但只要还有节能就允许读飞弹，齐射层数超过 12 也不算 D3（直到 buff 掉，实测 17.41 s）。
     public double SurgeDumpMin = 15.4;
-    public double SurgeDur = 18.0;      // 上界保险：涌动实际 17.41 s，留 0.6 s 抖动余量
+    public double SurgeDur = 18.0;      // 只在日志没给 REMOVED（涌动还在身上、后面没纪录）时兜底；有 REMOVED 时用实际结束时刻（v12）
     public int LineMissilesDump = 0;    // L40 行号（APL 里第二条 arcane_missiles 行，0=没有这一行）
     public int ProcLag = 200;      // v24：弹幕后棱彩飞弹 proc 的获取判断延后（ms）
     public int SalvoNear = 2;      // v24：当前齐射层数与弹幕阈值的差距小于这个值时，改用补偿口径
@@ -1076,6 +1077,20 @@ static class Engine
             if (r.Ev == "SPELL_AURA_REMOVED") st.SurgeT = null;
             else if (!st.SurgeT.HasValue) st.SurgeT = r.T;
         }
+        // v12：涌动「还剩多少秒」直接用日志里下一条 REMOVED 算，不再拿固定 18 s 上界估。
+        // 实测涌动持续 17.4 s（06:17:59.570 APPLIED → 06:18:16.965 REMOVED），
+        // 用 18 s 会把「最后 2 秒」的起点推后 0.6 s，导致 17.3 那一发奥冲（涌动只剩 1.4 s）
+        // 被当成「涌动还剩 >2 s」而错误期望弹幕。
+        if (st.SurgeT.HasValue)
+        {
+            DateTime surgeEnd = DateTime.MinValue;
+            foreach (var rr in L(a, Ids.SurgeBuff))
+            {
+                if (rr.T < st.SurgeT.Value) continue;
+                if (rr.Ev == "SPELL_AURA_REMOVED") { surgeEnd = rr.T; break; }
+            }
+            if (surgeEnd != DateTime.MinValue) st.SurgeEnd = surgeEnd;
+        }
         foreach (var r in L(a, Ids.Proc))
         {
             if (r.T >= t) break;
@@ -1128,7 +1143,8 @@ static class Engine
         if (cfg.Spec == "spellslinger") return ExpectedSpellslinger(st, totmReady, prev, cfg, consumedProc, aoeMode, suppressOrb, suppressSalvo24, suppressPrismatic);
         bool proc = st.Proc && !consumedProc;
         bool surgeDown = !st.SurgeT.HasValue;
-        bool surgeRemGt2 = !surgeDown && st.SurgeAge.HasValue && st.SurgeAge.Value < cfg.SurgeDur - 2.0;
+        bool surgeRemGt2 = !surgeDown && st.SurgeAge.HasValue
+            && (st.SurgeEnd.HasValue ? (st.SurgeEnd.Value - st.T).TotalSeconds : cfg.SurgeDur - st.SurgeAge.Value) > 2.0;
         // L72 顶层收尾弹幕：战斗剩余时间 < 2 个 GCD 且奥术充能满 4 层
         if (CurPullEnd > DateTime.MinValue && st.Charge == 4
             && (CurPullEnd - st.T).TotalMilliseconds < cfg.FightEndGcdMs)
