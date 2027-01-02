@@ -38,8 +38,11 @@ function Log {
 function Run-Git {
     param([string[]]$GitArgs)
     $tmp = Join-Path $env:TEMP ('git_' + [guid]::NewGuid().ToString('N') + '.log')
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = 'SilentlyContinue'   # 否则 git 写到 stderr 的进度会被当成 NativeCommandError 噪声
     & $git @GitArgs *> $tmp
     $code = $LASTEXITCODE
+    $ErrorActionPreference = $oldEap
     $out = ''
     if (Test-Path -LiteralPath $tmp) {
         $out = [IO.File]::ReadAllText($tmp)
@@ -329,32 +332,23 @@ try {
     }
 
     # ---------- 发 Release ----------
+    # 说明只保留两行：日期 + 本次有代码改动的部分
     $suiteLabel = @{ arcane = 'arcane（奥法）'; fire = 'fire（火法）'; frost = 'frost（冰法）' }
     $changedLabels = @()
     foreach ($s in $codeSuites) { $changedLabels += $suiteLabel[$s] }
-    $untouchedLabels = @()
-    foreach ($s in $allSuites) { if ($codeSuites -notcontains $s) { $untouchedLabels += $suiteLabel[$s] } }
 
     $notes = @()
-    $notes += '自动化发布：' + (Get-Date -Format 'yyyy-MM-dd HH:mm')
+    $notes += (Get-Date -Format 'yyyy-MM-dd')
     $notes += ''
     if ($reuseTag) {
-        $notes += ('**补建 Release**：代码状态与已存在的 tag ' + $reuseTag + ' 一致，三系包为同源码编译产物。')
+        $notes += ('补建 Release：' + $reuseTag)
     } elseif ($changedLabels.Count -ge $allSuites.Count) {
-        $notes += '**本次代码改动：三系均有改动**，三系均为本次新编译产物。'
+        $notes += '本次代码改动：三系'
     } elseif ($rootLevelCode) {
-        $notes += '**本次代码改动：根级公共文件（解决方案/构建配置）**，三系均为本次新编译产物。'
+        $notes += '本次代码改动：根级公共文件'
     } else {
-        $notes += ('**本次代码改动：' + ($changedLabels -join '、') + '**')
-        if ($untouchedLabels.Count -gt 0) {
-            $notes += ($untouchedLabels -join '、') + ' 本次未改代码，包内为同源码重编产物（功能与上一版一致）。'
-        }
+        $notes += ('本次代码改动：' + ($changedLabels -join '、'))
     }
-    $notes += ''
-    $notes += '本次改动文件：'
-    foreach ($c in $notesChanged) { $notes += ('- ' + $c) }
-    $notes += ''
-    $notes += '附件：三系各自的 win64 包（含 exe 与 wcl_config.ini.example）。为保持版本快照完整，三系一律全量上传。'
     $bodyJson = @{ tag_name = $tag; name = $tag; body = ($notes -join "`n"); draft = $false; prerelease = $false } | ConvertTo-Json -Depth 4
 
     # GitHub API 调用：网络类错误重试，凭据/参数类错误（401/403/404/422）立即失败
